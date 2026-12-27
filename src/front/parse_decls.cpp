@@ -7591,7 +7591,8 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
                 g->const_init = true;
                 g->const_value = c->ival;
             } else if (!cxx() && ds.is_constexpr
-                       && (is_i128(ty) || ty->bitw > 64 || is_sf(ty) || is_cplx(ty) || ty->is_struct())
+                       && (is_i128(ty) || ty->bitw > 64 || is_sf(ty) || is_cplx(ty) || ty->is_struct()
+                           || ty->kind == TypeKind::Array)
                        && c->kind == ExprKind::InitList) {
                 g->const_agg = true;
             }

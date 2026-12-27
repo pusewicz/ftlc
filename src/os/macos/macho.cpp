@@ -337,10 +337,11 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             pointer(glob_addr[i] + r.offset, v);
             if (g.tls) pointer(glob_addr[i] + r.offset + 64 + tls_init, v);
         }
-        if (g.name == "__ftl_native_info" && g.size == 56) {
+        if (g.name == "__ftl_native_info" && g.size == 64) {
             const Function* term = find_function(m, "__ftl_native_term");
-            for (u64 k : {40, 48}) data.set(glob_addr[i] + k, 0);
+            for (u64 k : {40, 48, 56}) data.set(glob_addr[i] + k, 0);
             if (term) pointer(glob_addr[i] + 40, text_addr + u64(term->text_pos)), pointer(glob_addr[i] + 48, image_base);
+            if (const Function* f = find_function(m, "__ftl_native_detach")) pointer(glob_addr[i] + 56, text_addr + u64(f->text_pos));
             pointer(glob_addr[i], thunks), pointer(glob_addr[i] + 8, con.addr);
             data.set(glob_addr[i] + 16, thunk_size), data.set(glob_addr[i] + 24, u64(native_function_base()));
             data.set(glob_addr[i] + 32, native_content());

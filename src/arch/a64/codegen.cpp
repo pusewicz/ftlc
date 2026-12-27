@@ -2163,7 +2163,7 @@ void emit_call(FuncCode& out, Function* g) {
     out.a.ins(bl(0));
 }
 
-void attach_thread(const Module& m, FuncCode& out, const char* attach) {
+void attach_thread(const Module& m, FuncCode& out) {
     A64Asm& a = out.a;
     auto slot = find(m.globals, "__ftl_tls_slot", &Global::name);
     if (slot == m.globals.end()) return;
@@ -2173,7 +2173,7 @@ void attach_thread(const Module& m, FuncCode& out, const char* attach) {
     a.ins(ldst_uimm(3, 1, false, T1, T1, 0));
     a.ins(ldst_reg(3, 1, false, T0, T0, T1));
     a.ins(cbnz(1, T0, 8));
-    emit_call(out, find_function(m, attach));
+    emit_call(out, find_function(m, "__ftl_host_attach"));
 }
 
 void emit_setjmp_body(A64Asm& a) {
@@ -2436,13 +2436,13 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
         a.ins(adr(1, 0));
         a.ins(csel(1, X0, X0, 1, EQ));
         a.ins(ret());
-        const bool attach = find_function(m, "__ftl_host_attach_signal");
+        const bool attach = find_function(m, "__ftl_host_attach");
         a.ins(ldstp(false, false, 3, FP, LR, SP, attach ? -48 : -16));
         a.ins(mov_sp(FP, SP));
         if (attach) {
             a.ins(ldstp(false, false, 2, 0, 1, SP, 16));
             a.ins(ldst_uimm(3, 0, false, 2, SP, 32));
-            attach_thread(m, out, "__ftl_host_attach_signal");
+            attach_thread(m, out);
             a.ins(ldst_uimm(3, 1, false, 2, SP, 32));
             a.ins(ldstp(true, false, 2, 0, 1, SP, 16));
         }
@@ -2529,7 +2529,7 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
         a.ins(add_imm(1, 16, FP, 16));
         a.ins(ldstp(false, false, 2, X8, 16, SP, native_result));
         a.ins(ldst_uimm(3, 0, false, LR, SP, native_varargs));
-        attach_thread(m, out, "__ftl_host_attach");
+        attach_thread(m, out);
         a.ins(mov_sp(X0, SP));
         a.ins(ldst_uimm(3, 1, false, 16, SP, native_varargs));
         a.ins(blr(16));
@@ -2619,7 +2619,8 @@ void Executable::begin(IR::Module& m) {
     }
     if constexpr (target_os_macos) {
         if (native_linking())
-            if (Function* term = find_function(m, "__ftl_native_term")) term->native_entry = true;
+            for (const char* name : {"__ftl_native_term", "__ftl_native_detach"})
+                if (Function* f = find_function(m, name)) f->native_entry = true;
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, 19 + k, k));
     } else {
         mov_addr(a, s_->entry.data, T0, s_->tcb, false, false);

@@ -795,34 +795,42 @@ volatile long __ftl_tls_slot;
 unsigned long __ftl_tls_key;
 int __ftl_argc;
 char** __ftl_argv;
-long __ftl_native_info[7] = {1, 1, 1, 1, 1, 1, 1};
+long __ftl_native_info[8] = {1, 1, 1, 1, 1, 1, 1, 1};
 unsigned long __ftl_native_key;
 void __ftl_native_edges(long);
-__attribute__((noinline)) void __ftl_attach_self(struct __ftl_thread* t) {
+__attribute__((noinline)) void __ftl_attach_self(struct __ftl_thread* t, char* map, long size) {
   t->tid = (int)__darwin_pthread_mach_thread_np(__darwin_pthread_self());
   t->detached = 1;
+  t->map = map, t->map_size = size;
   __ftl_self_thread = t;
 }
-static long __ftl_attach_size(void) { return __ftl_tls_info[1] + (long)sizeof(struct __ftl_thread) + 64 + 2 * __ftl_tls_info[3]; }
-__attribute__((noinline)) void __ftl_attach_block(char* map) {
+__attribute__((noinline)) void __ftl_host_attach(void) {
   long align = __ftl_tls_info[3], tls = __ftl_tls_info[1], init = __ftl_tls_info[4];
+  long size = tls + (long)sizeof(struct __ftl_thread) + 64 + 2 * align;
+  char* map = (char*)__darwin_mmap(0, (unsigned long)size, 3, 0x1002, -1, 0);
+  if (map == (char*)-1L) __darwin__exit(134);
   char* tcb = (char*)(((long)map + tls + align) & -align);
   *(char**)tcb = tcb;
   if (init) memcpy(tcb - init, (char*)__ftl_tls_info[0] + tls - init, (unsigned long)init);
   __darwin_pthread_setspecific(__ftl_tls_key, tcb);
-  __ftl_attach_self((struct __ftl_thread*)(tcb + 64));
-}
-__attribute__((noinline)) void __ftl_host_attach(void) {
-  char* map = (char*)__darwin_malloc((unsigned long)__ftl_attach_size());
-  if (!map) __darwin__exit(134);
-  memset(map, 0, (unsigned long)__ftl_attach_size());
-  __ftl_attach_block(map);
+  __ftl_attach_self((struct __ftl_thread*)(tcb + 64), map, size);
   __darwin_pthread_setspecific(__ftl_native_key, map);
 }
-__attribute__((noinline)) void __ftl_host_attach_signal(void) {
-  char* map = (char*)__darwin_mmap(0, (unsigned long)__ftl_attach_size(), 3, 0x1002, -1, 0);
-  if (map == (char*)-1L) __darwin__exit(134);
-  __ftl_attach_block(map);
+__attribute__((noinline)) void __ftl_native_detach(long* b) {
+  struct __ftl_thread* t = __ftl_self_thread;
+  char* map = (char*)b[0];
+  if (!t || t->map != map) return;
+  unsigned long size = (unsigned long)t->map_size;
+  __ftl_tls_fini();
+  __ftl_tls_dtors();
+  if (__ftl_exit_notes_run) __ftl_exit_notes_run();
+  __ftl_free_later(0);
+  __ftl_owner_exit();
+  __ftl_spare_put_all_at_exit();
+  for (int k = 0; k < 2; k++)
+    if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
+  __darwin_pthread_setspecific(__ftl_tls_key, 0);
+  __darwin_munmap(map, size);
 }
 __attribute__((noinline)) void __ftl_native_call(long* b, long fn) {
   long which = __darwin___getdirentries64(-1, b, (unsigned long)fn, b);
@@ -830,7 +838,7 @@ __attribute__((noinline)) void __ftl_native_call(long* b, long fn) {
 }
 __attribute__((noinline)) long __ftl_native_enter(long which) {
   long never = __darwin_getpid();
-  if (never == -1) __ftl_host_attach(), __ftl_host_attach_signal();
+  if (never == -1) __ftl_host_attach();
   return never + which;
 }
 int __ftl_native_ending;
@@ -843,7 +851,6 @@ static int __ftl_native_map(unsigned long at, unsigned long size, long from, int
   return __darwin_mach_vm_remap(self, &at, size, 0, flags, self, (unsigned long)from, 0, &now, &most, 1) || at != to;
 }
 static void __ftl_native_init(void) {
-  if (__darwin_pthread_key_create(&__ftl_native_key, (void*)__darwin_dlsym(-2, "free"))) __darwin__exit(134);
   __ftl_threaded = 1;
   __darwin___cxa_atexit(__ftl_native_info[5], 0, __ftl_native_info[6]);
   if (__ftl_native_info[4]) {
@@ -874,6 +881,11 @@ static void __ftl_native_init(void) {
   if (__ftl_native_info[2] == 1) __ftl_native_enter(0);
 }
 void __ftl_native_exit(int code) { __darwin_exit(code); }
+void __ftl_native_settle(void) {
+  if (!__ftl_native_ending) return;
+  if (__ftl_fflush_hook) __ftl_fflush_hook();
+  __ftl_flush();
+}
 void __ftl_native_term(void) {
   __ftl_native_ending = 1;
   if (__ftl_statics_hook) {
@@ -896,6 +908,7 @@ void __ftl_native_term(void) {
 }
 void __ftl_host_init(char* tcb, int argc, char** argv) {
   __ftl_argc = argc, __ftl_argv = argv;
+  if (__builtin_ftl_native() && __darwin_pthread_key_create(&__ftl_native_key, (void*)__ftl_native_info[7])) __darwin__exit(134);
   if (__builtin_ftl_threads_used()) {
     if (__darwin_pthread_key_create(&__ftl_tls_key, 0) || __darwin_pthread_setspecific(__ftl_tls_key, tcb)) __darwin__exit(134);
     __ftl_tls_slot = (long)__ftl_tls_key * 8;

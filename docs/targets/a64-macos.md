@@ -16,7 +16,8 @@ Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
 - Calls into a dylib follow Apple's calling convention: structs by value, variadic functions, and callbacks from any
   thread. `long double`, `_BitInt`, `__int128`, vectors, C++ classes that are not trivially copyable and, in variadic
   arguments, 16-byte-aligned structs are not supported there.
-- A C++ exception that leaves a callback calls `std::terminate`.
+- A C++ exception that leaves a callback calls `std::terminate`. A static initializer cannot use the address of a
+  function from a weakly linked library.
 - The program and its dylibs have separate C libraries. Do not share a `FILE*`, a `pthread_t`, a `jmp_buf`, `errno`,
   or memory from `malloc` (free it on the side that allocated it).
 - The address of a dylib's function works for calls and callbacks, but differs from the one `dlsym` returns in the dylib.

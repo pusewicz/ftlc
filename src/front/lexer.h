@@ -41,7 +41,7 @@ enum class Tok : u8 {
     X(__attribute__, 0) X(__auto_type, S) X(__base, 0) X(__bf16, SE) X(bind, 0) X(_BitInt, S) X(catch, 0)        \
     X(_Complex, S) X(__complex__, S) X(complex, S) X(concept, 0) X(const_cast, 0) X(consteval, S)     \
     X(contract_assert, T) X(handle_contract_violation, 0) X(post, 0) X(pre, 0) \
-    X(constinit, S) X(copyable_function, SE) X(decltype, SE) X(delete, E) X(dynamic_cast, 0) X(explicit, S)        \
+    X(constinit, S) X(copyable_function, SE) X(decltype, SE) X(_Defer, T) X(delete, E) X(dynamic_cast, 0) X(explicit, S) \
     X(final, 0) X(_Float128, SE) X(__float128, SE) X(_Float16, SE) X(_Float32, SE) X(_Float32x, SE) X(_Float64, SE)  \
     X(_Float64x, SE) X(friend, S) X(__ftl_ld, 0) X(__ftl_f128, 0) X(__ftl_f16, 0) X(__ftl_bf16, 0)                     \
     X(__ftl_cleanup, S) X(__ftl_cplx, 0) X(__ftl_cplxf, 0) X(__ftl_cplxf128, 0) X(__ftl_cplxf16, 0)     \

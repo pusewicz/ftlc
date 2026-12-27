@@ -4186,8 +4186,9 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
                 : is(Tok::RParen) || is(Tok::RBrack) || is(Tok::RBrace)    ? -1
                                                                            : 0;
         expect(Tok::RParen);
-        if (!fn_ || !fn_->va) fatal(loc, "va_start used outside a variadic function");
-        return cast(assign(ap, var_ref(fn_->va, loc)), void_type);
+        Func* f = fn_ ? defer_home(fn_) : nullptr;
+        if (!f || !f->va) fatal(loc, "va_start used outside a variadic function");
+        return cast(assign(ap, f == fn_ ? var_ref(f->va, loc) : use_var(f->va, loc)), void_type);
     }
     if (name == "va_copy" || name == "__builtin_va_copy") {
         auto a = call_args();

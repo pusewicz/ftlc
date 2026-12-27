@@ -117,7 +117,7 @@ Expr* Parser::captured_ref(Var* v, usize level, SrcLoc loc) {
         bool by_ref = L->default_ref;
         for (auto& [ev, r] : L->explicit_caps)
             if (ev == v) by_ref = r;
-        bool is_this = v->name == S_this || v == this_var_;
+        bool is_this = cxx() && (v->name == S_this || v == this_var_);
         if (is_this) by_ref = false;
         Expr* init = nullptr;
         for (auto& [iv, ie] : L->init_exprs)
@@ -141,7 +141,7 @@ Expr* Parser::captured_ref(Var* v, usize level, SrcLoc loc) {
         bool fc = (!by_ref && vt->kind != TypeKind::Ptr && !(v->cv & Var::closure_const) && ((v->cv & Var::obj_const) || captured_const(v, vt)))
             || (copy_this && !made_const && (v->cv & Var::pointee_const));
         Type* et = by_ref ? ref_capture_elems(v, vt, init) : vt;
-        Type* ft = by_ref ? ptr(rcv ? Types::qual(et, et->cv | rcv) : et) : vt;
+        Type* ft = !by_ref ? vt : !cxx() && c_const_obj(init) ? const_ptr(et) : ptr(rcv ? Types::qual(et, et->cv | rcv) : et);
         closure_field(L, v->name, ft, fc, vol && !by_ref);
         L->caps.push_back({v, u32(L->cls->sd->fields.size() - 1), by_ref, init, {}});
         cap = &L->caps.back();
@@ -199,6 +199,15 @@ void Parser::lambda_specifiers(bool* nx, bool* mut, u8* flags, bool* strict, Typ
     }
 }
 
+Expr* Parser::vla_bound(Expr* n) {
+    if (lambdas_.empty() || fn_ != lambdas_.back()->fn) return n;
+    if (n->kind == ExprKind::Comma) return comma(n->a, vla_bound(n->b));
+    if (n->kind != ExprKind::Var || n->var->global || owns_var(fn_, n->var)
+        || !can_capture(n->var, lambdas_.size() - 1))
+        return n;
+    return captured_ref(n->var, lambdas_.size() - 1, n->loc);
+}
+
 Expr* Parser::lambda(SrcLoc loc) {
     Override body_decltype(decltype_depth_, 0);
     Override body_check(no_exc_check_, false);
@@ -219,18 +228,24 @@ Expr* Parser::lambda(SrcLoc loc) {
     return e;
 }
 
+Parser::LambdaCtx* Parser::open_closure(StringView prefix) {
+    LambdaCtx* L = arena().make<LambdaCtx>();
+    Type* st = L->cls = arena().make<Type>();
+    st->kind = TypeKind::Struct;
+    st->sd = arena().make<StructDef>();
+    st->sd->name = interner().intern(String(prefix) + std::to_string(lambda_counter_++));
+    st->sd->is_closure = true;
+    st->sd->closure_of = fn_;
+    st->sd->ns = cur_ns_;
+    return L;
+}
+
 Expr* Parser::lambda_expr(SrcLoc loc) {
     bool coro_body = pos_ == coro_lambda_pos_;
     expect(Tok::LBrack);
-    LambdaCtx* L = arena().make<LambdaCtx>();
-    Type* st = arena().make<Type>();
-    st->kind = TypeKind::Struct;
-    st->sd = arena().make<StructDef>();
-    st->sd->name = interner().intern("__lambda" + std::to_string(lambda_counter_++));
-    st->sd->is_closure = true;
+    LambdaCtx* L = open_closure("__lambda");
+    Type* st = L->cls;
     if (!is(Tok::RBrack)) st->sd->sm.deleted |= SmMoveAssign | SmCtor;
-    st->sd->closure_of = fn_;
-    st->sd->ns = cur_ns_;
     if (fn_ && cxx()) {
         usize k = closer(pos_ - 1) + 1;
         while (toks_[k].kind != Tok::LParen && toks_[k].kind != Tok::LBrace && toks_[k].kind != Tok::Eof) ++k;
@@ -246,7 +261,6 @@ Expr* Parser::lambda_expr(SrcLoc loc) {
                 st->sd->local_names.push_back({sym, u8(e->kind), e->p, e->value});
             }
     }
-    L->cls = st;
     L->coro_body = coro_body;
     if (has_coro_) {
         usize k = closer(pos_ - 1);
@@ -479,6 +493,66 @@ Expr* Parser::lambda_expr(SrcLoc loc) {
     if (!init) init = int_lit(0, int_type, loc);
     if (!coro_body) temp_dtor(tmp);
     return comma(init, var_ref(tmp, loc));
+}
+
+bool Parser::defer_label_used(u32 label) {
+    if (!fn_->deferred) {
+        auto it = defer_labels_.find(fn_);
+        return it != defer_labels_.end() && it->second.contains(label);
+    }
+    Func* home = defer_home(fn_);
+    auto it = label_live_.find(home);
+    return (it != label_live_.end() && it->second.contains(label)) || !defer_labels_[home].insert(label).second;
+}
+
+Stmt* Parser::deferred_block() {
+    if (is(Tok::KwCase) || is(Tok::KwDefault) || (is(Tok::Ident) && peek(1).kind == Tok::Colon))
+        fatal(peek().loc(), "a label cannot be deferred: expected a statement after 'defer'");
+    if (starts_decl() || is_ident(S_static_assert) || is_ident(S__Static_assert))
+        fatal(peek().loc(), "a declaration cannot be deferred: expected a statement after 'defer'");
+    if (is(Tok::LBrace)) return block();
+    Stmt* b = mk_stmt(StmtKind::Block, peek().loc());
+    push_scope();
+    if (recoverable()) guarded_statement(b->list());
+    else b->list().push_back(statement());
+    emit_destroys(depth() - 1, true, b->list());
+    pop_scope();
+    return b;
+}
+
+Stmt* Parser::defer_stmt(SrcLoc loc) {
+    next();
+    LambdaCtx* L = open_closure("__defer");
+    Type* st = L->cls;
+    L->default_ref = true;
+    Vec<Var*> params;
+    Func* f = L->fn = make_method(st, S_operator_call, func(void_type, {}, false), params, false);
+    lambda_isa(f, fn_, pos_, pos_);
+    f->deferred = f->mutable_lambda = f->in_class = true;
+    L->self = params[0];
+    L->self->name = sym_closure_;
+    SavedState s = save();
+    fn_ = f;
+    if (!f->used_from) f->used_from = s.fn;
+    f->params = params;
+    f->locals.clear();
+    push_scope();
+    declare_params(f, params, L->self);
+    lambdas_.push_back(L);
+    f->body = function_block(depth());
+    lambdas_.pop_back();
+    pop_scope();
+    usize end = pos_;
+    restore(s);
+    pos_ = end;
+    close_closure(L);
+    Var* v = new_temp(st, loc);
+    v->cleanup = f;
+    Expr* init = nullptr;
+    for (auto& c : L->caps)
+        init = comma(init, capture_init(member(var_ref(v, loc), st->sd->fields[c.field]), c.init, c.by_ref, loc));
+    live_.push_back({v, depth(), false, true});
+    return init ? expr_stmt(cast(init, void_type), loc) : mk_stmt(StmtKind::Empty, loc);
 }
 
 Expr* Parser::capture_init(Expr* m, Expr* src, bool by_ref, SrcLoc loc) {

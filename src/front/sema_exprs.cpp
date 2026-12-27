@@ -2175,7 +2175,7 @@ Expr* Parser::ub_index(Expr* base, Expr* idx, SrcLoc loc) {
 
 Expr* Parser::size_expr(Type* t) {
     if (!has_vla(t)) return int_lit(t->size, ulong_type);
-    Expr* n = t->vla ? cast(t->vla, ulong_type) : int_lit(t->count, ulong_type);
+    Expr* n = t->vla ? cast(vla_bound(t->vla), ulong_type) : int_lit(t->count, ulong_type);
     return bin(ExprKind::Mul, ulong_type, n, size_expr(t->base));
 }
 

@@ -3254,6 +3254,7 @@ class Parser {
     bool captures_bitfield(Var* v);
     Expr* lambda(SrcLoc loc);
     Expr* lambda_expr(SrcLoc loc);
+    LambdaCtx* open_closure(StringView prefix);
     struct DefaultLambda {
         Func* f;
         usize pos, end;
@@ -4385,6 +4386,7 @@ class Parser {
     static bool has_vla(Type* t) { return t->kind == TypeKind::Array && (t->vla || has_vla(t->base)); }
     Expr* freeze_vla_bounds(Type* ty, SrcLoc loc);
     Expr* size_expr(Type* t);
+    Expr* vla_bound(Expr* n);
     static Expr* unchecked(Expr* e);
     Expr* ptr_offset(ExprKind op, Expr* p, Expr* idx);
     Expr* fold(Expr* e);
@@ -5807,6 +5809,15 @@ class Parser {
     };
     MoveSource move_source(Expr* e);
     Stmt* return_stmt(SrcLoc loc);
+    Stmt* defer_stmt(SrcLoc loc);
+    Stmt* deferred_block();
+    static Func* defer_home(Func* f) {
+        while (f->deferred) f = f->cls->sd->closure_of;
+        return f;
+    }
+    UnorderedMap<const Func*, UnorderedSet<u32>> defer_labels_;
+    bool defer_label_used(u32 label);
+    static bool is_deferred(const LiveObj& o) { return o.cleanup && o.v->cleanup && o.v->cleanup->deferred; }
     struct ReturnSyntax {
         SrcLoc loc;
         usize e_from;

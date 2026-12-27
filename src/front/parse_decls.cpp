@@ -6810,7 +6810,7 @@ Stmt* Parser::function_block(u32 fn_depth) {
         for (auto [l, at] : body_label_uses_)
             if (known.insert(l).second) {
                 StringView n = interner().name(l);
-                error(at, "label '{}' used but not defined", n);
+                error(at, "label '{}' used but not defined{}", n, fn_->deferred ? " in the deferred statement" : "");
             }
         if (diag_error_events() != diag_errs) fn_->body_errors = true;
         finish_function_warnings(fn_, b, diag_body_start, diag_errs);

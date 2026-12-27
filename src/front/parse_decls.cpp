@@ -1336,7 +1336,7 @@ Expr* e = expression();
 
 void Parser::spec_qualifiers(DeclSpec& ds, bool vol) {
     u8 cv = u8((ds.const_kw ? Type::cv_const : 0) | (vol ? Type::cv_volatile : 0));
-    if (vol && !in_runtime()) prog_.volatile_seen = true;
+    if (vol) note_volatile();
     if (Type* t = ds.ty; t->cv) {
         cv |= t->cv;
         if (t->cv & Type::cv_const) ds.is_const = ds.const_kw = true;
@@ -3250,7 +3250,7 @@ Type* Parser::paren_declarator(Type* base, Type* refd, u32* name, Vec<Var*>* par
         while (is(Tok::KwConst) || is(Tok::KwVolatile) || (!cxx() && is_ident(S__Atomic) && peek(1).kind != Tok::LParen))
             if (!cxx() && !is(Tok::KwConst) && !is(Tok::KwVolatile)) next(), atom = true;
             else if (!cxx()) vol |= next().kind == Tok::KwVolatile;
-            else if (accept(Tok::KwVolatile)) cptr |= Type::cv_volatile, prog_.volatile_seen |= !in_runtime();
+            else if (accept(Tok::KwVolatile)) cptr |= Type::cv_volatile, note_volatile();
             else next(), cptr |= Type::cv_const;
         if (cxx() && accept(Tok::Ellipsis)) saw_ellipsis_ = pack_types_;
         u32 inner = qualified_id(declarator_id(name));
@@ -3433,6 +3433,7 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
         decl_cv_ |= Var::obj_vol;
         if (fn_ && fn_ != trailing_fn_ && !param_declarator_) fn_->vol_locals = true;
         else if (!in_runtime()) prog_.has_volatile = true;
+        else prog_.rt_vol_global = true;
     };
     if (Tok k = peek().kind; !name && (k == Tok::Comma || k == Tok::Gt || k == Tok::RParen || k == Tok::Shr || k == Tok::Semi)) {
         decl_cv_ = cxx() && spec_const_kw_ ? Var::obj_const : 0;
@@ -3459,7 +3460,7 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
                 bool c = next().kind == Tok::KwConst;
                 c_pointee_const |= c;
                 if (cxx()) pending_cv |= c ? Type::cv_const : Type::cv_volatile;
-                if (!c && cxx() && !in_runtime()) prog_.volatile_seen = true;
+                if (!c && cxx()) note_volatile();
                 if (!c && !cxx()) base = qualified_type(base, false);
             } else if (!cxx() && is_ident(S__Atomic) && peek(1).kind != Tok::LParen) {
                 next();
@@ -6740,6 +6741,7 @@ void Parser::declare_params(Func* f, const Vec<Var*>& params, const Var* lambda_
 void Parser::function_body(Func* f, Vec<Var*>& params) {
     if (!f->def_loc.line) f->def_loc = peek().loc();
     if (f->runtime && !in_runtime()) f->user_def = true;
+    if (!f->cls && !in_runtime() && interner().name(f->name) == "malloc") user_malloc_ = true;
     if (!cxx()) f->constexpr_kind = 0;
     Override saved_class(cur_class_, cur_class_);
     Override saved_this(this_var_, this_var_);

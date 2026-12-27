@@ -485,7 +485,9 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                 break;
             }
     }
-    if (u32 to = decl_alias_ ? decl_alias_ - 1 : 0; to && !in_runtime())
+    if (u32 to = decl_alias_ ? decl_alias_ - 1 : 0; to && !in_runtime()
+        && !interner().name(name).starts_with("operator")
+        && !(!ty->variadic && scalar_signature(ty) && runtime_func(interner().name(name))))
             if (const Entry* te = lookup(to); te && te->kind == EntryKind::Func && to != name
                 && !alias_retyped(ty, static_cast<Func*>(te->p)->ty)) {
                 Func* target = static_cast<Func*>(te->p);
@@ -593,7 +595,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
             Func* nf = make();
             if (overloads) nf->next_overload = head, nf->hides_rt = !cur_ns_;
             if (name == S_handle_contract_violation && !overloads) head->link = nf;
-            if (!cxx() && !decl_internal_ && is(Tok::LBrace)
+            if ((!cxx() || (user_extern_c_ && !overloads)) && !decl_internal_ && is(Tok::LBrace)
                 && ((same_signature(head->ty, ty) && same_type(head->ty->base, ty->base))
                     || (c_lib_prototyped_.contains(head) && ty->params.size() == head->ty->params.size())))
                 head->link = nf;

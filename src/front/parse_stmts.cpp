@@ -484,19 +484,25 @@ Stmt* Parser::asm_stmt(SrcLoc loc) {
     }
     Expr* tied = nullptr;
     Vec<bool> tied_out(outs.size(), false);
+    auto bits = [&](Expr* e) {
+        if (!e->ty->is_float() || (e->ty->size != 4 && e->ty->size != 8)) return e;
+        Var* v = new_temp(e->ty, loc);
+        side = comma(side, assign(var_ref(v, loc), e));
+        return pun(deref(cast(addr_of(var_ref(v, loc)), ptr(e->ty->size == 4 ? uint_type : ulong_type)), loc));
+    };
     for (const Operand& o : ins) {
         Expr* e = decay(o.e);
         usize n = o.con.size() == 1 && o.con[0] >= '0' && o.con[0] <= '9' ? usize(o.con[0] - '0') : SIZE_MAX;
         if (n < outs.size() && out_lv[n]->is_lvalue() && e->ty->is_scalar() && out_lv[n]->ty->is_scalar()) {
             Var* v = new_temp(e->ty, loc);
             side = comma(side, assign(var_ref(v, loc), e));
-            if (!reg_only(o)) args.push_back(var_ref(v, loc));
+            if (!reg_only(o)) args.push_back(bits(var_ref(v, loc)));
             tied = comma(tied, assign(out_lv[n], cast(var_ref(v, loc), out_lv[n]->ty)));
             tied_out[n] = true;
             continue;
         }
         if (reg_only(o)) side = comma(side, cast(e, void_type));
-        else if (e->ty->is_scalar()) args.push_back(e);
+        else if (e->ty->is_scalar()) args.push_back(bits(e));
         else if (e->is_lvalue()) args.push_back(addr_of(e));
         else side = comma(side, cast(e, void_type));
     }

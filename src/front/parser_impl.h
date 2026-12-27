@@ -1732,7 +1732,8 @@ class Parser {
     Type* closure_base_to(Type* t, Type* fty);
     Expr* closure_as_fn_ptr(Expr* e, SrcLoc loc);
     bool alias_retyped(Type* a, Type* t);
-    bool alias_thunk(Func* af, Func* tf);
+    bool scalar_signature(const Type* f);
+    bool alias_thunk(Func* af, Func* tf, bool any_type = false);
     Expr* abi_value(Expr* e, Type* to);
     Vec<Expr*> abi_args(const Vec<Type*>& ps, usize from, const Vec<Expr*>& args, SrcLoc loc);
     Expr* abi_result(Expr* c, Type* want, SrcLoc loc);
@@ -2851,6 +2852,11 @@ class Parser {
     bool extern_c_ = false;
     bool c_linkage() const { return !cxx() || extern_c_; }
     bool user_extern_c_ = false;
+    bool user_malloc_ = false;
+    void note_volatile() {
+        if (!in_runtime()) prog_.volatile_seen = true;
+        else if (fn_) fn_->rt_vol = true;
+    }
     bool lang_at(usize pos) const;
     u32 hook_sym_[hook_count] = {};
     i32 hook_off_[hook_count];

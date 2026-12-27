@@ -453,6 +453,7 @@ class Lowerer {
             if (prog.main) l.func_of(prog.main);
             for (Func* r : prog.roots) l.func_of(r);
             for (Func* r : prog.native_entries) mod.native_entries.push_back(r ? l.func_of(r) : nullptr);
+            for (Var* v : prog.native_imports) mod.native_imports.push_back(v ? v->id : -1);
         }
         for (usize done = 0; done < sh.created.size();) {
             Vec<Func*> wave(sh.created.begin() + done, sh.created.end());

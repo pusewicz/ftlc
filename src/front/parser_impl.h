@@ -3297,6 +3297,8 @@ class Parser {
     const bool native_ = native_linking();
     bool native_finishing_ = false;
     Vec<Func*> native_uses_, native_entries_;
+    Vec<Var*> native_imports_;
+    UnorderedMap<const Func*, Var*> native_vars_;
     usize native_done_ = 0;
     i64 next_func_id() const {
         return native_ ? native_func_base + 8 * i64(func_by_id_.size()) : first_func_id + i64(func_by_id_.size());

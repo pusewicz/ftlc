@@ -13,6 +13,12 @@ Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
   `-weak-l<name>` and `-weak_framework` link weakly; `-lm`, `-lc`, `-lSystem`, `-lpthread`, `-ldl` need nothing.
 - A dylib's variable is an ordinary `extern` one. A thread-local variable of a dylib is an error, and a variable
   renamed with an `asm` label is not looked up in the dylibs.
+- Calls into a dylib follow Apple's calling convention: structs by value, variadic functions, and callbacks from any
+  thread. `long double`, `_BitInt`, `__int128` and vector parameters are not supported there.
+- The program and its dylibs have separate C libraries. Do not share a `FILE*`, a `pthread_t`, a `jmp_buf`, `errno`,
+  or memory from `malloc` (free it on the side that allocated it).
+- The address of a dylib's function works for calls and callbacks, but differs from the one `dlsym` returns in the dylib.
+- FTLC cannot make a dylib.
 - Install: `curl -fsSL https://ftlc.sh | bash`; `ftlc upgrade` works too. `ftlc` is not notarized: if you downloaded
   it with a browser, `xattr -d com.apple.quarantine ftlc` (curl sets no quarantine attribute).
 - `-g` writes the symbol table and the types, but no function or line information yet.

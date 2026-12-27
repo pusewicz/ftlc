@@ -583,7 +583,11 @@ struct sockaddr_in6 {
   sa_family_t sin6_family; in_port_t sin6_port; unsigned int sin6_flowinfo; struct in6_addr sin6_addr;
   unsigned int sin6_scope_id;
 };
+#if defined(__APPLE__)
+struct sockaddr_un { sa_family_t sun_family; char sun_path[104]; };
+#else
 struct sockaddr_un { sa_family_t sun_family; char sun_path[108]; };
+#endif
 struct linger { int l_onoff; int l_linger; };
 struct iovec { void* iov_base; unsigned long iov_len; };
 struct msghdr {

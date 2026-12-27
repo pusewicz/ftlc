@@ -779,6 +779,7 @@ struct Program {
     Func* main = nullptr;
     Vec<Func*> roots;
     Vec<Func*> native_entries;
+    Vec<Var*> native_imports;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
 
     Var* exc_active = nullptr;

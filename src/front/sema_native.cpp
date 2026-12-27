@@ -263,10 +263,11 @@ bool Parser::build_native_glue() {
         Func* f = native_uses_[native_done_++];
         while (f->link) f = f->link;
         StringView name = interner().name(f->name);
-        if (f->body || f->lazy || f->queued || f->runtime || !native_symbol(name)) continue;
+        if (f->body || f->lazy || f->queued || !native_symbol(name)) continue;
         SrcLoc loc = f->loc;
         Var* at = new_global(String(name), char_type);
         at->undefined = true;
+        native_vars_.emplace(f, at);
         f->params.clear();
         for (Type* t : f->ty->params) f->params.push_back(new_var(0, t));
         if (f->ty->variadic) f->params.push_back(f->va = new_var(0, ptr(char_type)));
@@ -282,7 +283,9 @@ bool Parser::build_native_glue() {
     for (; native_entries_.size() < func_by_id_.size(); changed = true) {
         Func* f = func_by_id_[native_entries_.size()];
         while (f->link) f = f->link;
-        native_entries_.push_back(native_callable(f) ? native_entry(f, i64(native_entries_.size())) : nullptr);
+        auto raw = native_vars_.find(f);
+        native_imports_.push_back(raw == native_vars_.end() ? nullptr : raw->second);
+        native_entries_.push_back(!native_imports_.back() && native_callable(f) ? native_entry(f, i64(native_entries_.size())) : nullptr);
     }
     if (changed && call) {
         SrcLoc loc{};
@@ -305,7 +308,7 @@ bool Parser::build_native_glue() {
         sw->body = arms;
         edges->body = block_of({sw}, loc);
     }
-    prog_.native_entries = native_entries_;
+    prog_.native_entries = native_entries_, prog_.native_imports = native_imports_;
     return changed;
 }
 

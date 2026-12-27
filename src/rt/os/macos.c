@@ -821,6 +821,7 @@ __attribute__((noinline)) long __ftl_native_enter(long which) {
 }
 static void __ftl_native_init(void) {
   if (__darwin_pthread_key_create(&__ftl_native_key, (void*)__darwin_dlsym(-2, "free"))) __darwin__exit(134);
+  __ftl_threaded = 1;
   if (!__ftl_native_info[2]) return;
   for (int i = 0; i < 2; i++) {
     unsigned long at = (unsigned long)(__ftl_native_info[3] + i * __ftl_native_info[2]), to = at;

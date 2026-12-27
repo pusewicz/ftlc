@@ -333,7 +333,7 @@ static bool apple_header(StringView n) {
         " mach/mach_time.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/vm_statistics.h"
         " mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h machine/endian.h sys/event.h sys/sysctl.h"
         " libkern/OSByteOrder.h libkern/OSCacheControl.h crt_externs.h libproc.h CommonCrypto/CommonRandom.h"
-        " CommonCrypto/CommonCryptoError.h ";
+        " CommonCrypto/CommonCryptoError.h objc/objc.h objc/runtime.h objc/message.h ";
     return listed_word(names, n);
 }
 #endif
@@ -924,6 +924,8 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
         text("QOS_CLASS_USER_INTERACTIVE 0x21\nQOS_CLASS_USER_INITIATED 0x19\nQOS_CLASS_DEFAULT 0x15\n"
              "QOS_CLASS_UTILITY 0x11\nQOS_CLASS_BACKGROUND 0x09\n");
     if (included("os/lock.h")) text("OS_UNFAIR_LOCK_INIT ((os_unfair_lock){0})\n");
+    if (included("objc/objc.h") || included("objc/runtime.h") || included("objc/message.h"))
+        text("YES ((BOOL)1)\nNO ((BOOL)0)\nnil NULL\nNil NULL\n");
     if (included("sys/event.h"))
         text("EVFILT_READ (-1)\nEVFILT_WRITE (-2)\nEVFILT_VNODE (-4)\nEVFILT_PROC (-5)\nEVFILT_SIGNAL (-6)\n"
              "EVFILT_TIMER (-7)\nEVFILT_USER (-10)\nEV_ADD 0x1\nEV_DELETE 0x2\nEV_ENABLE 0x4\nEV_DISABLE 0x8\n"

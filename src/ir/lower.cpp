@@ -301,9 +301,12 @@ static Vec<Pair<Var*, u32>> section_bounds(Program& prog) {
     Vec<Pair<Var*, u32>> bounds;
     for (Var* v : prog.globals) {
         StringView n = interner().name(v->name);
-        bool stop = n.starts_with("__stop_");
-        if (v->has_init || !(stop || n.starts_with("__start_"))) continue;
-        if (auto it = named.find(n.substr(stop ? 7 : 8)); it != named.end()) {
+        bool macho = target_os_macos && (n.starts_with("section$start$") || n.starts_with("section$end$"));
+        bool stop = n.starts_with(macho ? "section$end$" : "__stop_");
+        if (v->has_init || !(macho || stop || n.starts_with("__start_"))) continue;
+        String section(n.substr(macho ? (stop ? 12 : 14) : (stop ? 7 : 8)));
+        if (usize at = section.find('$'); macho && at != String::npos) section[at] = ',';
+        if (auto it = named.find(section); it != named.end()) {
             v->undefined = v->weak_undef = false;
             bounds.push_back({v, it->second << 1 | stop});
         }

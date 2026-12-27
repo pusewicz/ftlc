@@ -275,6 +275,11 @@ Expr* Parser::call(Func* f, Vec<Expr*> args, SrcLoc loc) {
                 }
         args[i] = i < ps.size() ? convert_arg(args[i], ps[i]) : promote_vararg(args[i]);
     }
+    if (native_ && packs_varargs(f) && !f->body && native_symbol(interner().name(f->name)))
+        for (usize i = ps.size(); i < args.size(); ++i)
+            if (const Type* t = args[i]->ty; t->is_struct() && t->align > 8 && t->size <= 16)
+                fatal(args[i]->loc, "a variadic argument of type '{}', aligned to {} bytes, to a dynamic library is not "
+                      "supported by FTLC yet", Types::display(args[i]->ty), t->align);
     if (packs_varargs(f) && !unevaluated()) args = pack_varargs(std::move(args), ps.size(), loc);
     if (e->b && !temps_.empty()) {
         note_exc_first();
@@ -392,16 +397,17 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
         const Type* t = args[fixed + j]->ty;
         bool two = (is_sf(t) && t->size == 16) || is_i128(const_cast<Type*>(t));
         nslots += two;
-        if (!cxx() && t->is_struct() && !two && !is_sf(t) && !is_i128(const_cast<Type*>(t))) nslots += (t->size + 7) / 8 - (t->size != 0);
+        if (native_vararg_by_address(t)) continue;
+        if (c_vararg(t) && t->is_struct() && !two && !is_sf(t) && !is_i128(const_cast<Type*>(t))) nslots += (t->size + 7) / 8 - (t->size != 0);
         if (is_ld(t) || ((t->kind == TypeKind::Ptr || t->kind == TypeKind::Array) && t->base && is_ld(t->base)))
             ld_used_ = true;
     }
-    Var* slots = new_temp(array(long_type, i64(nslots ? nslots : 1)), loc);
+    Var* slots = new_temp(array(long_type, i64(native_ ? nslots + 1 : nslots ? nslots : 1)), loc);
     bool effects = false;
     for (usize j = 0; j < extra; ++j) effects |= !is_pure(args[fixed + j]);
     bool reversed = target_args_right_to_left && effects && !in_runtime();
     Expr* all = nullptr;
-    for (usize j = 0, at = 0; j < extra; ++j, ++at) {
+    for (usize j = 0, at = native_; j < extra; ++j, ++at) {
         Expr *x = args[fixed + j], *seq = nullptr;
         Expr* slot = pun(index(var_ref(slots, loc), int_lit(i64(at), long_type), loc));
         if ((is_sf(x->ty) && x->ty->size == 16) || is_i128(x->ty)) {
@@ -422,7 +428,11 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
             seq = comma(seq, assign(pun(deref(cast(addr_of(slot), ptr(double_type)), loc)), cast(x, double_type)));
         } else if (x->ty->is_scalar()) {
             seq = comma(seq, assign(slot, cast(x, long_type)));
-        } else if (x->ty->is_struct() && (x->ty->size <= 8 || !cxx())) {
+        } else if (native_vararg_by_address(x->ty)) {
+            Var* copy = new_temp(Types::unqual(x->ty), loc);
+            seq = comma(seq, assign(var_ref(copy, loc), x));
+            seq = comma(seq, assign(slot, cast(addr_of(var_ref(copy, loc)), long_type)));
+        } else if (x->ty->is_struct() && (x->ty->size <= 8 || c_vararg(x->ty))) {
             seq = comma(seq, assign(deref(cast(addr_of(slot), ptr(x->ty)), loc), x));
             if (x->ty->size > 8) at += (x->ty->size + 7) / 8 - 1;
         } else if (cxx() && x->ty->is_class()) {
@@ -435,6 +445,11 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
     }
     args.resize(fixed);
     Expr* p = cast(decay(var_ref(slots, loc)), ptr(char_type));
+    if (native_) {
+        Expr* count = assign(index(var_ref(slots, loc), int_lit(0, long_type), loc), int_lit(i64(nslots), long_type, loc));
+        all = comma(all, count);
+        p = bin(ExprKind::Add, ptr(char_type), p, int_lit(8, long_type, loc));
+    }
     args.push_back(comma(all, p));
     return args;
 }

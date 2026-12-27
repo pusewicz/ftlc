@@ -4160,6 +4160,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         thr_used_seen_ = true;
         return int_lit(1, int_type, loc);
     }
+    if (nullary("__builtin_ftl_native")) return int_lit(native_, int_type, loc);
     if (nullary("__builtin_ftl_exceptions")) return int_lit(exc_active_ ? 1 : 0, int_type, loc);
     if (nullary("__builtin_ftl_exc_park")) {
         if (!exc_active_) return int_lit(0, int_type, loc);
@@ -4208,7 +4209,8 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         if (t->kind == TypeKind::Void) fatal(loc, "second argument to 'va_arg' is of incomplete type 'void'");
         bool two = (is_sf(t) && t->size == 16) || is_i128(t);
         i64 step = two ? 16 : 8;
-        if (!cxx() && t->is_struct() && t->size > 8) step = (t->size + 7) / 8 * 8;
+        bool by_address = native_vararg_by_address(t);
+        if (c_vararg(t) && t->is_struct() && t->size > 8 && !by_address) step = (t->size + 7) / 8 * 8;
         Expr* bumped = compound_assign(ExprKind::Add, ap, int_lit(step, long_type), loc);
         Expr* p = binary(ExprKind::Sub, bumped, int_lit(step, long_type), loc);
         if (t->is_float() && t->size == 4) return cast(pun(deref(cast(p, ptr(double_type)), loc)), t);
@@ -4222,7 +4224,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
                                         index(var_ref(pw, loc), int_lit(h, long_type), loc)));
             return comma(seq, var_ref(tmp, loc));
         }
-        if (cxx() && t->is_class() && !(t->is_struct() && t->size <= 8))
+        if (by_address || (!c_vararg(t) && t->is_class() && !(t->is_struct() && t->size <= 8)))
             return deref(deref(cast(p, ptr(ptr(t))), loc), loc);
         return pun(deref(cast(p, ptr(t)), loc));
     }

@@ -133,6 +133,7 @@ void Parser::use(Func* f) {
     if (hard_off_gate_) return;
     if (w_unused_fn_ && !f->runtime) note_user_of(f);
     f->referenced = true;
+    if (native_ && !f->body && !f->cls) [[unlikely]] native_uses_.push_back(f);
     if (f->probe_from && !sfinae_)
         if (auto it = probe_callees_.find(f); it != probe_callees_.end()) {
             Vec<Func*> callees = std::move(it->second);
@@ -3147,6 +3148,9 @@ void Parser::finish_noproto_calls(bool last) {
             noproto_calls_[kept++] = c;
             continue;
         }
+        if (ps.empty() && native_ && !args.empty() && !to->body && native_symbol(interner().name(to->name)))
+            fatal(c->loc, "'{}' is in a dynamic library and declared without a prototype: declare its parameters",
+                  interner().name(to->name));
         if (ps.empty()) continue;
         bool made = in && (in->dispatcher || in->fp_thunk);
         if ((c_before_c23 || made) && (ps.size() != args.size() || c->fn->ty->variadic)) {

@@ -199,6 +199,7 @@ static bool in_object(const Module& m, const Inst* load) {
     auto [root, off] = base_offset(load->ops[0], false);
     i64 size = root->op == Op::Alloca ? root->imm
         : root->op == Op::GlobalAddr && root->imm >= 0 && usize(root->imm) < m.globals.size()
+            && !m.globals[root->imm].imported
         ? m.globals[root->imm].size
         : 0;
     return within(off, ty_size(load->mem), 0, size);

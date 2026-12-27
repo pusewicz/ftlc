@@ -4,6 +4,7 @@
 #include "backend/backend.h"
 
 #include "arch/a64/a64_asm.h"
+#include "os/macos/dylib.h"
 #include "backend/funcalloc.h"
 #include "ir/cfg.h"
 #include "ir/passes.h"
@@ -559,6 +560,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
     }
     bool tls_global(const Inst* g) const { return g->op == Op::GlobalAddr && g->imm >= 0 && mod_.globals[g->imm].tls; }
+    bool imported_global(const Inst* g) const {
+        return g->op == Op::GlobalAddr && g->imm >= 0 && mod_.globals[g->imm].imported;
+    }
     static bool cond_reader(const Inst* u, const Inst* i) {
         return u->op == Op::CondBr || (u->op == Op::Select && u->ops[0] == i && u->ops[1] != i && u->ops[2] != i);
     }
@@ -666,7 +670,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             }
         for (Block* b : f_.blocks)
             for (Inst* g : b->insts) {
-                if (g->dead || g->op != Op::GlobalAddr || g->imm < 0 || tls_global(g)
+                if (g->dead || g->op != Op::GlobalAddr || g->imm < 0 || tls_global(g) || imported_global(g)
                     || skip_[g->id] != Fold::None || uses_[g->id].size() != 1)
                     continue;
                 Inst* u = uses_[g->id][0];
@@ -874,6 +878,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
     }
     void data_addr(u32 r, i32 index, bool is_string) { mov_addr(a_, out_.data, r, index, is_string, false); }
+    void got_load(u32 r, i32 index) {
+        out_.data.push_back({u32(a_.pos()), index, 0, false, RelocKind::A64GotPage21});
+        a_.ins(0x90000000u | r);
+        out_.data.push_back({u32(a_.pos()), index, 0, false, RelocKind::A64GotLo12});
+        a_.ins(ldst_uimm(3, 1, false, r, r, 0));
+    }
     void thread_ptr(u32 r, u32 t) {
         auto slot = find(mod_.globals, "__ftl_tls_slot", &Global::name);
         if (slot == mod_.globals.end())
@@ -908,6 +918,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     a_.ins(add_reg(1, r, r, t));
                     return;
                 }
+                if (imported_global(v)) return got_load(r, i32(v->imm));
                 return data_addr(r, i32(v->imm), false);
             default: fatal("internal: a64: {} is not made in place (in {})", op_name(v->op), codegen_fn);
         }
@@ -1262,7 +1273,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         i32 global = -1;
     };
     bool paged(const Inst* g) const {
-        return g->op == Op::GlobalAddr && g->imm >= 0 && !tls_global(g)
+        return g->op == Op::GlobalAddr && g->imm >= 0 && !tls_global(g) && !imported_global(g)
             && (skip_[g->id] == Fold::Remat || skip_[g->id] == Fold::Page);
     }
     Addr page(const Inst* g, i64 k) {
@@ -2152,6 +2163,19 @@ void emit_call(FuncCode& out, Function* g) {
     out.a.ins(bl(0));
 }
 
+void attach_thread(const Module& m, FuncCode& out, const char* attach) {
+    A64Asm& a = out.a;
+    auto slot = find(m.globals, "__ftl_tls_slot", &Global::name);
+    if (slot == m.globals.end()) return;
+    a.ins(mrs_tpidrro(T0));
+    a.ins(logic_imm(Logic::And, 1, T0, T0, u32(bitmask_imm(~u64{7}, 1))));
+    mov_addr(a, out.data, T1, i32(slot - m.globals.begin()), false, false);
+    a.ins(ldst_uimm(3, 1, false, T1, T1, 0));
+    a.ins(ldst_reg(3, 1, false, T0, T0, T1));
+    a.ins(cbnz(1, T0, 8));
+    emit_call(out, find_function(m, attach));
+}
+
 void emit_setjmp_body(A64Asm& a) {
     for (u32 k = 0; k < 10; k += 2) a.ins(ldstp(false, false, 2, 19 + k, 20 + k, 0, i32(8 * k)));
     a.ins(ldstp(false, false, 2, FP, LR, 0, 80));
@@ -2408,14 +2432,24 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
             fatal("internal: a64: the optimizer dropped a function __ftl_host_entry calls");
         a.ins(cmp_imm(1, X0, 0));
         a.ins(adr(X0, 4 * 4));
-        a.ins(adr(1, 8 * 4));
+        usize thread = a.pos();
+        a.ins(adr(1, 0));
         a.ins(csel(1, X0, X0, 1, EQ));
         a.ins(ret());
-        a.ins(ldstp(false, false, 3, FP, LR, SP, -16));
+        const bool attach = find_function(m, "__ftl_host_attach_signal");
+        a.ins(ldstp(false, false, 3, FP, LR, SP, attach ? -48 : -16));
         a.ins(mov_sp(FP, SP));
+        if (attach) {
+            a.ins(ldstp(false, false, 2, 0, 1, SP, 16));
+            a.ins(ldst_uimm(3, 0, false, 2, SP, 32));
+            attach_thread(m, out, "__ftl_host_attach_signal");
+            a.ins(ldst_uimm(3, 1, false, 2, SP, 32));
+            a.ins(ldstp(true, false, 2, 0, 1, SP, 16));
+        }
         emit_call(out, find_function(m, "__ftl_host_signal"));
-        a.ins(ldstp(true, false, 1, FP, LR, SP, 16));
+        a.ins(ldstp(true, false, 1, FP, LR, SP, attach ? 48 : 16));
         a.ins(ret());
+        a.set(thread, adr(1, i64(a.pos()) - i64(thread)));
         a.ins(ldstp(false, false, 3, FP, LR, SP, -16));
         a.ins(mov_sp(FP, SP));
         a.ins(mov_reg(1, 19, X0));
@@ -2450,6 +2484,60 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
     }
     if (n == "__ftl_vdso_call") {
         a.ins(br(2));
+        return true;
+    }
+    if (n == "__ftl_native_call") {
+        a.ins(ldstp(false, false, 3, FP, LR, SP, -32));
+        a.ins(ldst_uimm(3, 0, false, 19, SP, 16));
+        a.ins(mov_sp(FP, SP));
+        a.ins(mov_reg(1, 19, X0));
+        a.ins(mov_reg(1, 16, 1));
+        a.ins(ldstp(true, false, 2, T0, T1, X0, native_stack));
+        a.ins(ldst_uimm(3, 1, false, 11, X0, native_vararg_count));
+        a.ins(add_reg(1, 12, T0, 11, 0, 3));
+        a.ins(add_imm(1, 12, 12, 15));
+        a.ins(logic_imm(Logic::And, 1, 12, 12, u32(bitmask_imm(~u64{15}, 1))));
+        a.ins(add_ext(true, SP, SP, 12, 3, 0));
+        a.ins(mov_sp(12, SP));
+        a.ins(add_imm(1, 13, X0, native_stack_args));
+        for (u32 from : {13u, T1}) {
+            u32 left = from == 13 ? T0 : 11;
+            a.ins(cbz(1, left, 5 * 4));
+            a.ins(ldst_post(3, 1, false, 14, from, 8));
+            a.ins(ldst_post(3, 0, false, 14, 12, 8));
+            a.ins(sub_imm(1, left, left, from == 13 ? 8 : 1));
+            a.ins(b(-4 * 4));
+        }
+        for (u32 k = 0; k < 8; k += 2) a.ins(ldstp(true, true, 2, k, k + 1, 19, i32(native_floats + 8 * k)));
+        a.ins(ldst_uimm(3, 1, false, X8, 19, native_result));
+        for (u32 k = 0; k < 8; k += 2) a.ins(ldstp(true, false, 2, k, k + 1, 19, i32(8 * k)));
+        a.ins(blr(16));
+        a.ins(ldstp(false, false, 2, 0, 1, 19, 0));
+        for (u32 k = 0; k < 4; k += 2) a.ins(ldstp(false, true, 2, k, k + 1, 19, i32(native_floats + 8 * k)));
+        a.ins(mov_sp(SP, FP));
+        a.ins(ldst_uimm(3, 1, false, 19, SP, 16));
+        a.ins(ldstp(true, false, 1, FP, LR, SP, 32));
+        a.ins(ret());
+        return true;
+    }
+    if (n == "__ftl_native_enter") {
+        a.ins(ldstp(false, false, 3, FP, 17, SP, -16));
+        a.ins(mov_sp(FP, SP));
+        a.ins(sub_imm(1, SP, SP, 176));
+        for (u32 k = 0; k < 8; k += 2) a.ins(ldstp(false, false, 2, k, k + 1, SP, i32(8 * k)));
+        for (u32 k = 0; k < 8; k += 2) a.ins(ldstp(false, true, 2, k, k + 1, SP, i32(native_floats + 8 * k)));
+        a.ins(add_imm(1, 16, FP, 16));
+        a.ins(ldstp(false, false, 2, X8, 16, SP, native_result));
+        a.ins(ldst_uimm(3, 0, false, LR, SP, native_varargs));
+        attach_thread(m, out, "__ftl_host_attach");
+        a.ins(mov_sp(X0, SP));
+        a.ins(ldst_uimm(3, 1, false, 16, SP, native_varargs));
+        a.ins(blr(16));
+        a.ins(ldstp(true, false, 2, 0, 1, SP, 0));
+        for (u32 k = 0; k < 4; k += 2) a.ins(ldstp(true, true, 2, k, k + 1, SP, i32(native_floats + 8 * k)));
+        a.ins(mov_sp(SP, FP));
+        a.ins(ldstp(true, false, 1, FP, LR, SP, 16));
+        a.ins(ret());
         return true;
     }
     if (n == "__ftl_fnptr_raw") {
@@ -2487,10 +2575,17 @@ void generate(Function* f, const Module& m, FuncCode& out, bool optimized) {
                 for (char c : m.strings[asm_arg(i)]) out.a.code.push_back(u8(c));
                 return;
             }
+    auto enter = [&] {
+        if (!f->native_entry) return;
+        out.a.ins(mov_reg(1, 17, LR));
+        emit_call(out, find_function(m, "__ftl_native_enter"));
+    };
+    enter();
     FuncGen g(*f, m, out, optimized, false);
     g.run();
     if (!g.out_of_range) return;
     out.a.code.clear(), out.data.clear(), out.calls.clear();
+    enter();
     FuncGen(*f, m, out, optimized, true).run();
 }
 

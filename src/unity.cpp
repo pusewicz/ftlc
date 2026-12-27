@@ -29,6 +29,7 @@
 #include "front/sema_partial_order.cpp"
 #include "front/sema_lambdas.cpp"
 #include "front/sema_funcptr.cpp"
+#include "front/sema_native.cpp"
 #include "front/sema_exceptions.cpp"
 #include "front/sema_contracts.cpp"
 #include "front/sema_consteval.cpp"
@@ -116,6 +117,7 @@
 #include "os/wasi/wasm.cpp"
 #elif defined(FTL_OS_MACOS)
 #include "os/dwarf.cpp"
+#include "os/macos/dylib.cpp"
 #include "os/macos/macho.cpp"
 #endif
 #include "driver/cache.cpp"

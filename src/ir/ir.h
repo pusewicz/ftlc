@@ -418,6 +418,7 @@ struct Function {
     bool writes_other = true;
     i8 allocator = -1;
     bool reachable = false;
+    bool native_entry = false;
     bool avx512_target = false;
     u32 decl_line = 0;
     Vec<u8> restrict_params;
@@ -742,6 +743,7 @@ struct Global {
     bool tls = false;
     bool lazy_guard = false;
     bool readonly = false;
+    bool imported = false;
     struct Reloc {
         u32 offset;
         i32 string_index;
@@ -792,6 +794,8 @@ struct Module {
     u64 max_memory = 0;
     UnorderedMap<const Function*, Pair<String, String>> host_imports;
     Vec<Pair<Function*, String>> host_exports;
+    Vec<Function*> native_entries;
+    Vec<i32> native_imports;
     i64 fn_ids = 0;
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;

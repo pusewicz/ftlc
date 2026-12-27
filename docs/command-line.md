@@ -13,14 +13,15 @@ ones.
 ## Output
 
 ```sh
-ftlc -o app main.c util.c   # a static executable (default name: a.out)
+ftlc -o app main.c util.c   # an executable (default name: a.out)
 ftlc -c util.c              # an object, for a later ftlc link only
 ftlc -S main.c              # writes main.s, an assembly listing for reading (needs objdump)
 ftlc -E main.c              # preprocess only
 ftlc -MD -MF dep.d main.c   # make dependencies (also -MMD -MT -MP)
 ```
 
-`-lm`, `-lpthread`, `-lstdc++` need nothing; any other library: add its sources.
+`-lm`, `-lpthread`, `-lstdc++` need nothing; any other library: add its sources. On macOS, prebuilt dylibs and
+frameworks link too ([macOS](targets/a64-macos.md)).
 
 An object file (`-c`) and an archive of them hold the source text, absolute paths and the `-D` definitions:
 treat them as source; only `ftlc` can link them. To share a program without its source, ship the linked executable.

@@ -226,6 +226,7 @@ Program Parser::run() {
             if (!moved[k]) order.push_back(list[k]);
         list = std::move(order);
     }
+    native_finishing_ = true;
     drain_lazy();
     finish_gates();
     if (!fp_cast_sites_.empty()) [[unlikely]]
@@ -253,7 +254,7 @@ Program Parser::run() {
     prog_.vec_grow[0] = hook(HookId::rt_vec_reserve);
     prog_.vec_grow[1] = hook(HookId::rt_vec_grow);
     if (view_on_) prog_.view = build_view();
-    prog_.fn_ids = first_func_id + i64(func_by_id_.size()) - 1;
+    prog_.fn_ids = next_func_id() - 1;
     return std::move(prog_);
 }
 

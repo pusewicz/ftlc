@@ -89,7 +89,8 @@ struct NativeArgs {
 static bool holds_vector(const Type* t) {
     if (t->kind == TypeKind::Array) return holds_vector(t->base);
     if (!t->is_struct() || !t->sd) return false;
-    return t->sd->gnu_vector || std::ranges::any_of(t->sd->fields, [](const Field& f) { return holds_vector(f.ty); })
+    return t->sd->gnu_vector || (t->sd->tmpl && t->sd->tmpl->name == S___ftl_gvec)
+        || std::ranges::any_of(t->sd->fields, [](const Field& f) { return holds_vector(f.ty); })
         || std::ranges::any_of(t->sd->bases, [](const BaseSpec& b) { return holds_vector(b.ty); });
 }
 
@@ -142,8 +143,10 @@ Expr* Parser::native_move(Expr* buffer, Expr* object, Type* t, u32 off, bool to_
     return cast(all, void_type);
 }
 
+bool Parser::native_type(const Type* t) { return native_shape(t).kind != NativeShape::Unsupported; }
+
 void Parser::native_check(const Type* t, SrcLoc loc) {
-    if (native_shape(t).kind == NativeShape::Unsupported)
+    if (!native_type(t))
         fatal(loc, "a '{}' passed to or from a dynamic library is not supported by FTLC yet",
               Types::display(t->kind == TypeKind::Ref ? t->base : const_cast<Type*>(t)));
 }
@@ -287,8 +290,7 @@ Func* Parser::native_entry(Func* f, i64 k) {
 
 bool Parser::native_callable(const Func* f) const {
     if (f->cls && !f->is_static) return false;
-    auto ok = [](const Type* t) { return native_shape(t).kind != NativeShape::Unsupported; };
-    return ok(f->ty->base) && std::all_of(f->ty->params.begin() + f->hidden, f->ty->params.end(), ok);
+    return native_type(f->ty->base) && std::all_of(f->ty->params.begin() + f->hidden, f->ty->params.end(), native_type);
 }
 
 Var* Parser::native_var(Func* f) {
@@ -298,7 +300,7 @@ Var* Parser::native_var(Func* f) {
 }
 
 void Parser::export_native_functions() {
-    for (const char* name : {"__ftl_native_term", "__ftl_native_detach", "__ftl_native_exit"})
+    for (const char* name : {"__ftl_native_term", "__ftl_native_detach", "__ftl_native_exit", "__ftl_native_refuse"})
         if (Func* f = runtime_func(name)) use(f), prog_.roots.push_back(f);
     if (!native_output()) return;
     for (usize i = 0; i < prog_.funcs.size(); ++i) {

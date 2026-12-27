@@ -841,6 +841,10 @@ __attribute__((noinline)) long __ftl_native_enter(long which) {
   if (never == -1) __ftl_host_attach();
   return never + which;
 }
+_Noreturn void __ftl_native_refuse(void) {
+  __darwin_write(2, "ftlc: a call through a function pointer to or from a dynamic library has a type that is not supported\n", 102);
+  __darwin__exit(134);
+}
 int __ftl_native_ending;
 static int* __ftl_native_leaving;
 static unsigned long __ftl_native_below;

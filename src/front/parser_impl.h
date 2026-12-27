@@ -3310,6 +3310,7 @@ class Parser {
     Var* native_var(Func* f);
     Expr* native_at(Expr* base, u32 off, Type* t, SrcLoc loc);
     Expr* native_move(Expr* buffer, Expr* object, Type* t, u32 off, bool to_buffer, SrcLoc loc);
+    static bool native_type(const Type* t);
     void native_check(const Type* t, SrcLoc loc);
     void native_call_body(Func* f, usize first, usize end, Type* ret, Expr* target, Vec<Stmt*>& out, SrcLoc loc);
     Func* native_entry(Func* f, i64 k);

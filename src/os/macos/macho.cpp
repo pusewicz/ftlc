@@ -319,9 +319,11 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     auto pointer = [&](u64 at, u64 v) { (at < data.addr ? con : data).set(at, v), pointers.push_back(at); };
     pointer(tcb, tcb);
     if (dylib) pointer(hooks, text_addr);
+    const Function* refuse = m.native_entries.empty() ? nullptr : find_function(m, "__ftl_native_refuse");
     for (usize k = 0; k < m.native_entries.size(); ++k)
         if (i32 g = m.native_imports[k]; g >= 0) binds.push_back({con.addr + 8 * k, glob_slot[g], 0});
         else if (const Function* f = m.native_entries[k]; f && f->text_pos >= 0) pointer(con.addr + 8 * k, text_addr + u64(f->text_pos));
+        else if (refuse) pointer(con.addr + 8 * k, text_addr + u64(refuse->text_pos));
     for (usize i = 0; i < m.globals.size(); ++i) {
         const auto& g = m.globals[i];
         if (g.zero || !glob_live[i]) continue;

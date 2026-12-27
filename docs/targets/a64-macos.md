@@ -15,7 +15,8 @@ Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
   renamed with an `asm` label is not looked up in the dylibs.
 - Calls into a dylib follow Apple's calling convention: structs by value, variadic functions, and callbacks from any
   thread. `long double`, `_BitInt`, `__int128`, vectors, C++ classes that are not trivially copyable and, in variadic
-  arguments, 16-byte-aligned structs are not supported there.
+  arguments, 16-byte-aligned structs are not supported there: a direct call is an error, a call through a function
+  pointer ends the program (or, for variadic arguments, passes wrong values).
 - A C++ exception that leaves a callback calls `std::terminate`. A static initializer cannot use the address of a
   function from a weakly linked library.
 - The program and its dylibs have separate C libraries. Do not share a `FILE*`, a `pthread_t`, a `jmp_buf`, `errno`,

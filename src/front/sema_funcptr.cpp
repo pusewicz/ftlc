@@ -1909,9 +1909,16 @@ bool Parser::build_fn_dispatchers() {
         bool wide = (open || (data_other && info.fty->variadic)) && !info.noproto && !info.wrapper && !(open ? fp_wide_fns_ : fp_data_fns_).empty()
             && fp_words(info.fty);
         auto no_function = [&](Stmt* to) {
-            if (native)
-                return native_call_body(d, first, d->fp_id > d->hidden ? usize(d->fp_id) : d->ty->params.size(),
-                                        info.fty->base, var_node(idv, long_type, loc), to->list(), loc);
+            if (native) {
+                usize end = d->fp_id > d->hidden ? usize(d->fp_id) : d->ty->params.size();
+                bool fits = native_type(info.fty->base);
+                for (usize i = first; i < end; ++i) fits &= native_type(d->params[i]->ty);
+                if (fits)
+                    return native_call_body(d, first, end, info.fty->base, var_node(idv, long_type, loc), to->list(), loc);
+                Func* refuse = runtime_func("__ftl_native_refuse");
+                use(refuse);
+                return to->list().push_back(expr_stmt(call(refuse, {}, loc), loc));
+            }
             if (raw_fn && !wide) return returned(to, fp_raw_call(raw_fn, fn_, info.fty->base, loc));
             if (wide) {
                 if (raw_fn) to->list().push_back(fp_raw_test(raw_fn, fn_, info.fty->base, loc));

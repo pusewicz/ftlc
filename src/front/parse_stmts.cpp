@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 #include "front/parser_impl.h"
+#if defined(FTL_OS_MACOS)
+#include "os/macos/dylib.h"
+#endif
 
 namespace Ftl {
 
@@ -1900,8 +1903,13 @@ Stmt* Parser::local_decl() {
                         && (!cxx() || gname != name || table_[gname][i].ns == cur_ns_))
                         g = static_cast<Var*>(table_[gname][i].p);
             bool cst = cxx() ? decl_const(ty, ds) : c_const;
-            if (!g)
-                g = outer_var(gname, gname != name ? 0u : cur_ns_, ty, ds.is_tls, cst, dloc, false, gname == name);
+            if (!g) {
+                bool imports = false;
+#if defined(FTL_OS_MACOS)
+                imports = !in_runtime() && native_linking();
+#endif
+                g = outer_var(gname, gname != name ? 0u : cur_ns_, ty, ds.is_tls, cst, dloc, imports, gname == name);
+            }
             {
                 Type *a = Types::unqual(g->ty), *b = Types::unqual(ty);
                 if (a->kind == TypeKind::Array && b->kind == TypeKind::Array && (a->count < 0 || b->count < 0))

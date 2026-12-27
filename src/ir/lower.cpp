@@ -7,6 +7,9 @@
 #include "ir/alias.h"
 #include "ir/passes.h"
 #include "ir/x86_vops.h"
+#if defined(FTL_OS_MACOS)
+#include "os/macos/dylib.h"
+#endif
 
 #include <atomic>
 #include <deque>
@@ -313,6 +316,24 @@ static Vec<Pair<Var*, u32>> section_bounds(Program& prog) {
     }
     return bounds;
 }
+#if defined(FTL_OS_MACOS)
+static Vec<u8> import_native_vars(Program& prog) {
+    Vec<u8> imported(prog.globals.size(), 0);
+    if (!native_linking()) return imported;
+    for (usize k = 0; k < prog.globals.size(); ++k) {
+        Var* v = prog.globals[k];
+        if (!v->undefined && !v->weak_undef) continue;
+        const NativeSymbol* s = native_symbol(interner().name(v->name));
+        if (!s) continue;
+        if (v->tls || s->tls)
+            fatal(v->loc, "'{}' is a thread-local variable of a dylib: FTLC does not import those",
+                  interner().name(v->name));
+        v->undefined = v->weak_undef = false;
+        imported[k] = 1;
+    }
+    return imported;
+}
+#endif
 static void place_sections(LowerShared& sh, const Vec<Pair<Var*, u32>>& bounds) {
     Vec<Global>& gs = sh.mod.globals;
     UnorderedMap<u32, i32> object;
@@ -379,6 +400,9 @@ class Lowerer {
             while (f->link) f = f->link;
             return !f->body;
         };
+#if defined(FTL_OS_MACOS)
+        Vec<u8> imported = import_native_vars(prog);
+#endif
         for (auto& [f, g] : prog.weak_addrs)
             if (weak_undef(f)) std::fill(g->data.begin(), g->data.end(), 0);
         for (auto& [g, off, f] : prog.weak_inits)
@@ -398,6 +422,15 @@ class Lowerer {
             gl.lazy_guard = g->lazy_guard;
             gl.readonly = g->ro_image && !g->tls && !g->lazy_guard && !has_mutable(g->ty);
             mod.lazy_guards |= g->lazy_guard;
+#if defined(FTL_OS_MACOS)
+            if (imported[usize(g->id)] && mod.globals.size() == usize(g->id) + 1) {
+                gl.imported = true, gl.zero = gl.readonly = false;
+                gl.data.clear();
+                gl.size = u32(g->ty->size);
+                gl.align = max<u32>(max<u32>(g->ty->align, g->align), 1);
+                continue;
+            }
+#endif
             for (auto& r : g->relocs) {
                 if (r.target && r.target->weak_undef) [[unlikely]] {
                     u64 v = u64(r.addend);
@@ -486,7 +519,7 @@ class Lowerer {
                 const Var* g = prog.globals[k];
                 StringView n = interner().name(g->name);
                 if (g->tls || n.empty() || n.starts_with("__") || n.find_first_of(".<> ") != StringView::npos
-                    || g->id != i32(k))
+                    || g->id != i32(k) || mod.globals[k].imported)
                     continue;
                 if (i32 t = l.debug_type(g->ty); t >= 0) mod.debug_globals.push_back({static_cast<i32>(k), t});
             }

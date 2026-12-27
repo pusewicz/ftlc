@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 #include "backend/backend.h"
+#include "os/macos/dylib.h"
 #include "support/parallel.h"
 #include "support/sha256.h"
 
@@ -13,7 +14,7 @@ namespace {
 
 constexpr u64 image_base = 0x100000000;
 constexpr u64 page = os_info.max_page;
-constexpr usize headers_size = 4096;
+constexpr usize min_headers_size = 4096, fixed_commands_size = 2560;
 constexpr usize stub_size = 12, sign_page = 4096;
 constexpr u32 min_macos = 11 << 16, sdk_macos = 14 << 16;
 
@@ -82,13 +83,29 @@ String rebase_opcodes(const Vec<u64>& at, const Vec<Segment>& segs) {
 struct Import {
     String symbol;
     usize library;
+    bool weak = false;
 };
+struct Bind {
+    u64 at;
+    usize import;
+    i64 addend;
+};
+void put_sleb(String& o, i64 v) {
+    for (bool more = true; more;) {
+        u8 byte = u8(v & 127);
+        v >>= 7;
+        more = !((v == 0 && !(byte & 64)) || (v == -1 && (byte & 64)));
+        o += char(byte | (more ? 128 : 0));
+    }
+}
+void put_bind_symbol(String& o, const Import& i) {
+    o += '\x20', put_uleb(o, i.library), o += i.weak ? '\x41' : '\x40', o += i.symbol, o += '\0';
+}
 String bind_opcodes(const Vec<Import>& imports, usize seg, u64 off) {
     String o = "\x51";
     o += char(0x70 | seg), put_uleb(o, off);
-    for (const Import& i : imports)
-        o += '\x20', put_uleb(o, i.library), o += '\x40', o += i.symbol, o += '\0', o += '\x90';
-    return o += '\0';
+    for (const Import& i : imports) put_bind_symbol(o, i), o += '\x90';
+    return o;
 }
 void put_export_node(String& o, Span<const Pair<String, u64>> names, usize depth) {
     auto put3 = [](String& to, usize v) {
@@ -137,8 +154,6 @@ String signature(StringView file, StringView ident, u64 text_size, Vec<Array<u8,
 }
 
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
-    usize text_off = (headers_size + img.code_align - 1) & ~usize(img.code_align - 1);
-    u64 text_addr = image_base + text_off;
     Vec<u8> glob_live(m.globals.size(), 0), str_live(m.strings.size(), 0);
     Vec<i32> work;
     auto live = [&](bool is_string, i32 k) {
@@ -146,7 +161,26 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (!l && !is_string) work.push_back(k);
         l = 1;
     };
-    Vec<StringView> libraries{target_host_prefixes[0].module};
+    Vec<NativeLibrary> libraries{{String(target_host_prefixes[0].module)}};
+    for (const NativeLibrary& l : native_libraries())
+        if (l.install_name != libraries[0].install_name) libraries.push_back(l);
+    usize n_named = libraries.size();
+    auto ordinal = [&](StringView library) {
+        bool path = library.contains('/');
+        for (usize k = 0; k < libraries.size(); ++k)
+            if (libraries[k].install_name == library) return k + 1;
+        String framework = String(library) + ".framework/";
+        for (usize k = 1; !path && k < n_named; ++k) {
+            StringView name = libraries[k].install_name;
+            if (name.contains(framework) && name.ends_with("/" + String(library))) return k + 1;
+        }
+        String name = path ? String(library)
+                           : "/System/Library/Frameworks/" + String(library) + ".framework/" + String(library);
+        for (usize k = 0; k < libraries.size(); ++k)
+            if (libraries[k].install_name == name) return k + 1;
+        libraries.push_back({name});
+        return libraries.size();
+    };
     Vec<Import> imports;
     UnorderedMap<const Function*, usize> import_index;
     for (const Reloc& r : img.relocs) {
@@ -158,17 +192,43 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                 imports.push_back({"_" + r.func->name.substr(target_host_prefixes[0].prefix.size()), 1});
                 continue;
             }
-            StringView library =
-                it->second.first == "env" ? libraries[0] : StringView(it->second.first);
-            auto at = find(libraries, library);
-            imports.push_back({"_" + it->second.second, usize(at - libraries.begin()) + 1});
-            if (at == libraries.end()) libraries.push_back(library);
+            usize library = it->second.first == "env" ? 1 : ordinal(it->second.first);
+            imports.push_back({"_" + it->second.second, library, libraries[library - 1].weak});
         }
     }
     while (!work.empty())
         for (const auto& r : m.globals[take_back(work)].relocs)
             if (r.global_index >= 0 || r.string_index >= 0)
                 live(r.global_index < 0, r.global_index < 0 ? r.string_index : r.global_index);
+
+    Vec<Import> slots = imports;
+    Vec<usize> glob_slot(m.globals.size(), 0);
+    if (native_linking()) {
+        UnorderedMap<String, usize> slot_of;
+        for (usize k = 0; k < slots.size(); ++k) slot_of.emplace(slots[k].symbol, k);
+        for (usize i = 0; i < m.globals.size(); ++i) {
+            if (!m.globals[i].imported || !glob_live[i]) continue;
+            const NativeSymbol* s = native_symbol(m.globals[i].name);
+            if (!s) fatal("internal: '{}' is imported from no dylib", m.globals[i].name);
+            String symbol = "_" + m.globals[i].name;
+            auto [it, fresh] = slot_of.try_emplace(symbol, slots.size());
+            if (fresh) {
+                usize library = ordinal(native_libraries()[s->library].install_name);
+                slots.push_back({symbol, library, libraries[library - 1].weak});
+            }
+            glob_slot[i] = it->second;
+        }
+    }
+    if (libraries.size() > 253) fatal("too many dylibs: a Mach-O program can import from at most 253");
+
+    usize commands_size = fixed_commands_size;
+    for (const NativeLibrary& l : libraries) commands_size += 32 + l.install_name.size();
+    for (const String& p : native_rpaths()) commands_size += 24 + p.size();
+    usize headers_size = native_linking()
+        ? max(min_headers_size, (commands_size + min_headers_size - 1) & ~(min_headers_size - 1))
+        : min_headers_size;
+    usize text_off = (headers_size + img.code_align - 1) & ~usize(img.code_align - 1);
+    u64 text_addr = image_base + text_off;
 
     enum : u8 { Text, Const, Data };
     Vec<u8> place(m.globals.size(), Data);
@@ -180,7 +240,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     auto put_globals = [&](Bytes& to, u8 where) {
         for (usize i = 0; i < m.globals.size(); ++i) {
             const auto& g = m.globals[i];
-            if (g.zero || g.tls || !glob_live[i] || i32(i) == img.tcb || place[i] != where) continue;
+            if (g.zero || g.tls || g.imported || !glob_live[i] || i32(i) == img.tcb || place[i] != where) continue;
             to.align(g.align);
             glob_addr[i] = to.put(g.data.data(), g.data.size());
         }
@@ -206,7 +266,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     Bytes con{round_page(ro.end())};
     con.data.resize(thunk_size, 0);
     u64 got = con.end();
-    con.data.resize(thunk_size + imports.size() * 8, 0);
+    con.data.resize(thunk_size + slots.size() * 8, 0);
+    for (usize i = 0; i < m.globals.size(); ++i)
+        if (m.globals[i].imported) glob_addr[i] = got + 8 * glob_slot[i];
     put_globals(con, Const);
     Bytes data{round_page(con.end())};
     put_globals(data, Data);
@@ -247,6 +309,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         }
 
     Vec<u64> pointers;
+    Vec<Bind> binds;
     auto pointer = [&](u64 at, u64 v) { (at < data.addr ? con : data).set(at, v), pointers.push_back(at); };
     pointer(tcb, tcb);
     for (usize k = 0; k < m.native_entries.size(); ++k)
@@ -255,6 +318,12 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         const auto& g = m.globals[i];
         if (g.zero || !glob_live[i]) continue;
         for (const auto& r : g.relocs) {
+            if (r.global_index >= 0 && m.globals[r.global_index].imported) {
+                usize slot = glob_slot[r.global_index];
+                binds.push_back({glob_addr[i] + r.offset, slot, r.addend});
+                if (g.tls) binds.push_back({glob_addr[i] + r.offset + 64 + tls_init, slot, r.addend});
+                continue;
+            }
             u64 v = (r.global_index >= 0 ? glob_addr[r.global_index]
                                          : str_addr[r.string_index]) + u64(r.addend);
             pointer(glob_addr[i] + r.offset, v);
@@ -294,6 +363,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         u64 addr = r.kind == RelocKind::A64Call26
             ? 0
             : (r.is_string ? str_addr : glob_addr)[r.index] + u64(r.addend);
+        bool got_reloc = r.kind == RelocKind::A64GotPage21 || r.kind == RelocKind::A64GotLo12;
+        if (r.kind != RelocKind::A64Call26 && !r.is_string && m.globals[r.index].imported != got_reloc)
+            fatal("internal: '{}' is addressed directly, and it is in a dylib", m.globals[r.index].name);
         switch (r.kind) {
             case RelocKind::A64Call26: {
                 auto it = import_index.find(r.func);
@@ -311,7 +383,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                 patch(at, (v & 0xFFFF) << 5), patch(at + 4, (v >> 16) << 5);
                 break;
             }
+            case RelocKind::A64GotPage21:
             case RelocKind::A64AdrPage21: adrp(at, pc, addr); break;
+            case RelocKind::A64GotLo12:
             case RelocKind::A64Lo12: {
                 u32 w;
                 std::memcpy(&w, at, 4);
@@ -396,7 +470,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     if (img.debug || img.symbols)
         for (usize i = 0; i < m.globals.size(); ++i) {
             const Global& g = m.globals[i];
-            if (!glob_live[i] || g.tls || g.name.empty() || g.name[0] == '.') continue;
+            if (!glob_live[i] || g.tls || g.imported || g.name.empty() || g.name[0] == '.') continue;
             local(
                 g.name,
                 g.zero                  ? InBss
@@ -406,7 +480,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                 glob_addr[i]
             );
         }
-    for (const Import& i : imports) symbol(i.symbol, 1, 0, u16(i.library << 8), 0);
+    for (const Import& i : slots) symbol(i.symbol, 1, 0, u16(i.library << 8 | (i.weak ? 0x40 : 0)), 0);
     Vec<Pair<String, u64>> exported;
     for (const auto& [f, name] : m.host_exports)
         exported.push_back({"_" + name, text_off + u64(f->text_pos)});
@@ -436,7 +510,15 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         file += s;
         return u32(file.size() - s.size());
     };
-    String rebase = rebase_opcodes(pointers, segs), bind = bind_opcodes(imports, 2, got - con.addr);
+    String rebase = rebase_opcodes(pointers, segs), bind = bind_opcodes(slots, 2, got - con.addr);
+    for (const Bind& b : binds) {
+        usize seg = b.at < data.addr ? 2 : 3;
+        put_bind_symbol(bind, slots[b.import]);
+        bind += '\x60', put_sleb(bind, b.addend);
+        bind += char(0x70 | seg), put_uleb(bind, b.at - segs[seg].addr);
+        bind += '\x90';
+    }
+    bind += '\0';
     u32 rebase_off = blob(rebase), bind_off = blob(bind), exports_off = exports.empty() ? 0 : blob(exports),
         sym_off = blob(symbols), str_off = blob(strings);
     file.append((16 - file.size() % 16) % 16, '\0');
@@ -447,7 +529,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
 
     String lc;
     for (const Segment& s : segs) put_segment(lc, s);
-    u32 n_imports = u32(imports.size());
+    u32 n_imports = u32(slots.size());
     auto words = [&](InitList<u32> l) {
         for (u32 v : l) put_le(lc, v);
     };
@@ -462,13 +544,13 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     words({0x1b, 24, 0, 0, 0, 0});
     words({0x32, 24, 1, min_macos, sdk_macos, 0});
     words({0x80000028, 24, u32(text_off), 0, 0, 0});
-    for (StringView l : libraries)
+    for (const NativeLibrary& l : libraries)
         put_string_command(
-            lc, 0xc, {2, 0x10000, 0x10000},
-            l.contains('/') ? String(l) : "/System/Library/Frameworks/" + String(l) + ".framework/" + String(l)
+            lc, l.weak ? 0x80000018 : 0xc, {2, l.current_version, l.compatibility_version}, l.install_name
         );
+    for (const String& p : native_rpaths()) put_string_command(lc, 0x8000001c, {}, p);
     words({0x1d, 16, u32(sign_off), u32(sign_size)});
-    u32 n_commands = u32(segs.size() + libraries.size()) + 8;
+    u32 n_commands = u32(segs.size() + libraries.size() + native_rpaths().size()) + 8;
     String head;
     for (u32 v : {0xfeedfacfu, 0x0100000cu, 0u, 2u, n_commands, u32(lc.size()), 0x200085u, 0u})
         put_le(head, v);

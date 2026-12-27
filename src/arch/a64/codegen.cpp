@@ -559,6 +559,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
     }
     bool tls_global(const Inst* g) const { return g->op == Op::GlobalAddr && g->imm >= 0 && mod_.globals[g->imm].tls; }
+    bool imported_global(const Inst* g) const {
+        return g->op == Op::GlobalAddr && g->imm >= 0 && mod_.globals[g->imm].imported;
+    }
     static bool cond_reader(const Inst* u, const Inst* i) {
         return u->op == Op::CondBr || (u->op == Op::Select && u->ops[0] == i && u->ops[1] != i && u->ops[2] != i);
     }
@@ -666,7 +669,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             }
         for (Block* b : f_.blocks)
             for (Inst* g : b->insts) {
-                if (g->dead || g->op != Op::GlobalAddr || g->imm < 0 || tls_global(g)
+                if (g->dead || g->op != Op::GlobalAddr || g->imm < 0 || tls_global(g) || imported_global(g)
                     || skip_[g->id] != Fold::None || uses_[g->id].size() != 1)
                     continue;
                 Inst* u = uses_[g->id][0];
@@ -874,6 +877,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
     }
     void data_addr(u32 r, i32 index, bool is_string) { mov_addr(a_, out_.data, r, index, is_string, false); }
+    void got_load(u32 r, i32 index) {
+        out_.data.push_back({u32(a_.pos()), index, 0, false, RelocKind::A64GotPage21});
+        a_.ins(0x90000000u | r);
+        out_.data.push_back({u32(a_.pos()), index, 0, false, RelocKind::A64GotLo12});
+        a_.ins(ldst_uimm(3, 1, false, r, r, 0));
+    }
     void thread_ptr(u32 r, u32 t) {
         auto slot = find(mod_.globals, "__ftl_tls_slot", &Global::name);
         if (slot == mod_.globals.end())
@@ -908,6 +917,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     a_.ins(add_reg(1, r, r, t));
                     return;
                 }
+                if (imported_global(v)) return got_load(r, i32(v->imm));
                 return data_addr(r, i32(v->imm), false);
             default: fatal("internal: a64: {} is not made in place (in {})", op_name(v->op), codegen_fn);
         }
@@ -1262,7 +1272,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         i32 global = -1;
     };
     bool paged(const Inst* g) const {
-        return g->op == Op::GlobalAddr && g->imm >= 0 && !tls_global(g)
+        return g->op == Op::GlobalAddr && g->imm >= 0 && !tls_global(g) && !imported_global(g)
             && (skip_[g->id] == Fold::Remat || skip_[g->id] == Fold::Page);
     }
     Addr page(const Inst* g, i64 k) {

@@ -18,6 +18,14 @@ struct NativeLibrary {
     bool weak = false;
 };
 
+enum class NativeKind : u8 { File, Library, Framework };
+struct NativeSearch {
+    Vec<String> lib_dirs, framework_dirs;
+    String sysroot;
+};
+
+bool native_add(NativeKind kind, const String& name, bool weak, const NativeSearch& search);
+void native_add_rpath(const String& path);
 #if defined(FTL_OS_MACOS)
 bool native_linking();
 const NativeSymbol* native_symbol(StringView name);

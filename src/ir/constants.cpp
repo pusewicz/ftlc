@@ -496,6 +496,7 @@ void fold_unwritten_globals(Module& m) {
             written[g] = taken[g] = 1;
         if (m.globals[g].readonly) written[g] = 0;
         if (m.globals[g].tls) taken[g] = 1;
+        if (m.globals[g].imported) written[g] = taken[g] = 1;
     }
     m.address_taken_globals = std::move(taken);
     m.written_globals = std::move(written);

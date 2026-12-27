@@ -117,6 +117,7 @@
 #include "os/wasi/wasm.cpp"
 #elif defined(FTL_OS_MACOS)
 #include "os/dwarf.cpp"
+#include "os/macos/dylib.cpp"
 #include "os/macos/macho.cpp"
 #endif
 #include "driver/cache.cpp"

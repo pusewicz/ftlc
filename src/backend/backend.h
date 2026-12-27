@@ -94,7 +94,7 @@ struct CallConv {
 
 enum class RelocKind : u8 {
     CallRel32,  CallRel32Off,  Abs32,          Rel32,         Abs32Code,  FuncAbs32,  TableAbs32,  TpOff32,
-    A64Call26,  A64MovAbs32,   A64MovTpOff32,  A64AdrPage21,  A64Lo12,
+    A64Call26,  A64MovAbs32,   A64MovTpOff32,  A64AdrPage21,  A64Lo12,  A64GotPage21,  A64GotLo12,
 };
 struct Reloc {
     u32 at;

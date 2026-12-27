@@ -22,6 +22,9 @@
 #include "support/track.h"
 #include "ir/passes.h"
 #include "version.h"
+#if defined(FTL_OS_MACOS)
+#include "os/macos/dylib.h"
+#endif
 
 extern char** environ;
 
@@ -221,12 +224,26 @@ struct LinkFlags {
     bool frame_pointer = false;
 };
 
+#if defined(FTL_OS_MACOS)
+struct NativeArg {
+    Ftl::NativeKind kind;
+    String name;
+    bool weak;
+};
+#endif
+
 struct Options {
     const char* input = nullptr;
     Vec<const char*> inputs;
     Vec<String> lib_dirs;
     Vec<String> exports;
     Vec<Pair<usize, String>> libs;
+#if defined(FTL_OS_MACOS)
+    Vec<NativeArg> natives;
+    Ftl::NativeSearch search;
+    Vec<String> rpaths;
+    String linker_flag;
+#endif
     String dep_file, dep_target;
     String output = Ftl::target_os_windows ? "a.exe" : "a.out";
     Vec<String> include_dirs;
@@ -279,6 +296,76 @@ struct Options {
     bool plugin_trace = false;
     enum class Pgo : u8 { None, Generate, Use } pgo = Pgo::None;
 };
+
+#if defined(FTL_OS_MACOS)
+static bool is_dylib_path(StringView p) { return p.ends_with(".dylib") || p.ends_with(".tbd"); }
+
+static void native_library(Options& o, String name, bool weak) {
+    o.libs.push_back({o.inputs.size(), name});
+    o.natives.push_back({Ftl::NativeKind::Library, std::move(name), weak});
+}
+
+static void linker_word(Options& o, String w) {
+    String flag = std::exchange(o.linker_flag, {});
+    if (flag == "-rpath") o.rpaths.push_back(std::move(w));
+    else if (flag == "-framework" || flag == "-weak_framework")
+        o.natives.push_back({Ftl::NativeKind::Framework, std::move(w), flag == "-weak_framework"});
+    else if (flag == "-weak_library") o.natives.push_back({Ftl::NativeKind::File, std::move(w), true});
+    else if (flag == "-l") native_library(o, std::move(w), false);
+    else if (flag == "-L") o.lib_dirs.push_back(std::move(w));
+    else if (flag == "-F") o.search.framework_dirs.push_back(std::move(w));
+    else if (w == "-rpath" || w == "-framework" || w == "-weak_framework" || w == "-weak_library" || w == "-l"
+             || w == "-L" || w == "-F")
+        o.linker_flag = std::move(w);
+    else if (w.starts_with("-weak-l")) native_library(o, w.substr(7), true);
+    else if (w.starts_with("-l")) native_library(o, w.substr(2), false);
+    else if (w.starts_with("-L")) o.lib_dirs.push_back(w.substr(2));
+    else if (w.starts_with("-F")) o.search.framework_dirs.push_back(w.substr(2));
+    else if (!w.starts_with("-") && is_dylib_path(w))
+        o.natives.push_back({Ftl::NativeKind::File, std::move(w), false});
+}
+
+static bool native_option(Options& o, int& i, int argc, char** argv) {
+    String a = argv[i];
+    bool next = i + 1 < argc;
+    auto value = [&] { return String(argv[++i]); };
+    if ((a == "-framework" || a == "-weak_framework") && next)
+        o.natives.push_back({Ftl::NativeKind::Framework, value(), a == "-weak_framework"});
+    else if (a == "-weak_library" && next) o.natives.push_back({Ftl::NativeKind::File, value(), true});
+    else if (a == "-rpath" && next) o.rpaths.push_back(value());
+    else if (a == "-Xlinker" && next) linker_word(o, value());
+    else if (a.starts_with("-weak-l") && a.size() > 7) native_library(o, a.substr(7), true);
+    else if (a.starts_with("-F") && (a.size() > 2 || next))
+        o.search.framework_dirs.push_back(a.size() > 2 ? a.substr(2) : value());
+    else if ((a.starts_with("-l") || a.starts_with("-L")) && (a.size() > 2 || next)) {
+        String v = a.size() > 2 ? a.substr(2) : value();
+        if (a[1] == 'L') o.lib_dirs.push_back(std::move(v));
+        else native_library(o, std::move(v), false);
+    } else if (a.starts_with("-Wl,")) {
+        for (usize at = 4, e; at < a.size(); at = e + 1) {
+            e = min(a.find(',', at), a.size());
+            if (e > at) linker_word(o, a.substr(at, e - at));
+        }
+        return !a.contains(",--export=") && !a.contains(",stack-size=");
+    } else return false;
+    return true;
+}
+
+bool runtime_library(StringView n);
+
+static void load_native_libraries(Options& o) {
+    if (o.preprocess || o.compile_only) return;
+    for (const String& p : o.rpaths) Ftl::native_add_rpath(p);
+    o.search.lib_dirs = o.lib_dirs;
+    StringSet dynamic;
+    for (const NativeArg& n : o.natives) {
+        bool library = n.kind == Ftl::NativeKind::Library;
+        if (library && runtime_library(n.name)) continue;
+        if (Ftl::native_add(n.kind, n.name, n.weak, o.search) && library) dynamic.insert(n.name);
+    }
+    erase_if(o.libs, [&](const Pair<usize, String>& l) { return dynamic.contains(l.second); });
+}
+#endif
 
 static void wasm_link_options(Options& o, const String& a, Vec<String>& warnings) {
     Vec<String> w;
@@ -405,8 +492,18 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "-MF -MT -MQ -MP\tthe dependency file's name, targets, phony rules\n"
      "-l<name>, -L<dir>\tlink lib<name>.a, made by ftlc, from <dir>; -lm,\n"
      "\t-lpthread, -lstdc++ need nothing\n"
+#if defined(FTL_OS_MACOS)
+     "\t-l also links lib<name>.dylib (or .tbd) from <dir> or the SDK\n"
+     "<file>.dylib\tlink a prebuilt dylib\n"
+     "-framework <name>, -F <dir>\tlink a framework\n"
+     "-weak-l<name>, -weak_framework <name>\tweak linking\n"
+     "-rpath <dir>\twhere dyld looks for @rpath dylibs\n"
+     "-Wl,<options>\tlinker options: the ones above have an effect\n"
+     "-static, -s\thave no effect\n"
+#else
      "-Wl,<options>\tlinker options: only -l and -L have an effect\n"
      "-static, -s\thave no effect: FTLC's programs are static\n"
+#endif
      "--cache\treuse the results of unchanged compiles\n"
      "\t(FTLC_CACHE=1: always)\n"
      "--cache=off\tdo not use the cache (wins over FTLC_CACHE=1)\n"
@@ -836,7 +933,9 @@ bool takes_value(StringView a) {
         || a == "-isystem" || a == "-iquote" || a == "-idirafter" || a == "-D" || a == "-U" || a == "-include"
         || a == "--color" || a == "--colour" || a == "-Xlinker" || a == "-Xassembler" || a == "--param"
         || a == "--pgo-train" || a == "--embed-directory"
-        || (Ftl::target_os_macos && (a == "-arch" || a == "-isysroot"));
+        || (Ftl::target_os_macos
+            && (a == "-arch" || a == "-isysroot" || a == "-framework" || a == "-weak_framework" || a == "-weak_library"
+                || a == "-rpath" || a == "-F"));
 }
 
 int asm_extension(StringView path) {
@@ -895,9 +994,18 @@ Options parse_args(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--std=", 6) == 0) ++argv[i];
         if (argv[i][0] != '-') {
+#if defined(FTL_OS_MACOS)
+            if (o.lang == Options::Lang::ByExtension && is_dylib_path(argv[i])) {
+                o.natives.push_back({Ftl::NativeKind::File, argv[i], false});
+                continue;
+            }
+#endif
             o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
             continue;
         }
+#if defined(FTL_OS_MACOS)
+        if (native_option(o, i, argc, argv)) continue;
+#endif
         String a = argv[i];
         if (!Ftl::target_os_unix && a == "-Xlinker" && i + 1 < argc) a = "-Wl," + String(argv[++i]);
         auto f_switch = [&a](StringView name, bool& flag, bool on = true) {
@@ -939,7 +1047,10 @@ Options parse_args(int argc, char** argv) {
         else if (Ftl::target_os_macos && a == "-arch" && i + 1 < argc) {
             if (StringView(argv[++i]) != "arm64")
                 option_error("'-arch %s': this ftlc builds arm64 programs only", argv[i]);
-        } else if (Ftl::target_os_macos && a == "-isysroot" && i + 1 < argc) ++i;
+        }
+#if defined(FTL_OS_MACOS)
+        else if (a == "-isysroot" && i + 1 < argc) o.search.sysroot = argv[++i];
+#endif
         else if (Ftl::target_os_macos && a.starts_with("-mmacosx-version-min=")) continue;
         else if (!Ftl::target_is_x64 && a.starts_with("-mbranch-protection=")) {
             if (a != "-mbranch-protection=none" && !contains(ignored_hardening, a)) ignored_hardening.push_back(a);
@@ -1255,6 +1366,9 @@ Options parse_args(int argc, char** argv) {
         if (o.inputs.empty()) std::exit(0);
     }
     if (o.inputs.empty()) usage("no input files", nullptr, true);
+#if defined(FTL_OS_MACOS)
+    load_native_libraries(o);
+#endif
     for (usize k = 0; k < o.inputs.size(); ++k) {
         StringView in = o.inputs[k];
         usize slash = in.rfind('/');
@@ -1263,7 +1377,7 @@ Options parse_args(int argc, char** argv) {
         if (!Ftl::target_is_x64 && (o.input_langs[k] >= Options::Lang::Asm || (by_ext && asm_extension(base))))
             Ftl::fatal("'%s': assembly source files are supported on x86-64 only (this ftlc targets %s)", o.inputs[k],
                        Ftl::target_name().c_str());
-        if (by_ext && (base.ends_with(".so") || base.contains(".so.") || base.ends_with(".dylib")))
+        if (by_ext && (base.ends_with(".so") || base.contains(".so.") || (!Ftl::target_os_macos && base.ends_with(".dylib"))))
             Ftl::fatal("'%s': FTLC does not support shared libraries", o.inputs[k]);
     }
     for (const String* out : {&o.output, &o.dep_file, &o.facts})
@@ -1859,6 +1973,7 @@ void code_flags(const Options& opt) {
 }
 
 bool runtime_library(StringView n) {
+    if (Ftl::target_os_macos && n == "System") return true;
     if (n.starts_with(':')) {
         n.remove_prefix(n.starts_with(":lib") ? 4 : 1);
         if (usize so = n.find(".so"); so != StringView::npos) n = n.substr(0, so);
@@ -3497,6 +3612,9 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         || opt.pgo != Options::Pgo::None || !opt.pgo_train.empty()
         || opt.fix != Ftl::FixMode::Off)
         return false;
+#if defined(FTL_OS_MACOS)
+    if (Ftl::native_linking()) return false;
+#endif
     usize sources = 0;
     for (const char* in : opt.inputs) {
         if (in[0] == '-' && !in[1]) return false;

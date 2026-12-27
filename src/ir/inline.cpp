@@ -1528,7 +1528,7 @@ void inline_call_sites(Function& f, const Vec<Inst*>& calls) {
     inl.finish();
 }
 bool splice_into_coroutine(const Function& g) {
-    if (g.blocks.empty() || g.naked_asm || g.undefined || !straight(g) || is_backend_builtin(g) || !may_copy_body(g))
+    if (g.blocks.empty() || g.native_entry || g.naked_asm || g.undefined || !straight(g) || is_backend_builtin(g) || !may_copy_body(g))
         return false;
     for (const Inst* i : g.blocks[0]->insts)
         if (i->op == Op::Syscall && pins_frame(i)) return false;
@@ -2740,6 +2740,8 @@ static void mark_reachable(Module& m, const Vec<Vec<Function*>>& callees, const 
         work.push_back(g);
     };
     for (const auto& [w, name] : m.host_exports) visit(w);
+    for (Function* f : m.native_entries)
+        if (f) visit(f);
   again:
     while (!work.empty()) {
         Function* f = take_back(work);

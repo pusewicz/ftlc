@@ -133,6 +133,7 @@ void Parser::use(Func* f) {
     if (hard_off_gate_) return;
     if (w_unused_fn_ && !f->runtime) note_user_of(f);
     f->referenced = true;
+    if (native_ && !f->body && !f->runtime && !f->cls) [[unlikely]] native_uses_.push_back(f);
     if (f->probe_from && !sfinae_)
         if (auto it = probe_callees_.find(f); it != probe_callees_.end()) {
             Vec<Func*> callees = std::move(it->second);

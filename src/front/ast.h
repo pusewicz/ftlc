@@ -695,6 +695,7 @@ struct Func {
     bool uses_alloca = false;
     bool always_inline = false;
     bool deferred = false;
+    bool native_entry = false;
     bool conv_by_name = false;
     u8 lib_nodiscard = 0;
     u16 attrs = 0;
@@ -777,6 +778,7 @@ struct Program {
     UnorderedMap<u32, u16> rt_fn_attrs;
     Func* main = nullptr;
     Vec<Func*> roots;
+    Vec<Func*> native_entries;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
 
     Var* exc_active = nullptr;

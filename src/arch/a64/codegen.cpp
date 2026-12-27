@@ -2452,6 +2452,70 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
         a.ins(br(2));
         return true;
     }
+    if (n == "__ftl_native_call") {
+        a.ins(ldstp(false, false, 3, FP, LR, SP, -32));
+        a.ins(ldst_uimm(3, 0, false, 19, SP, 16));
+        a.ins(mov_sp(FP, SP));
+        a.ins(mov_reg(1, 19, X0));
+        a.ins(mov_reg(1, 16, 1));
+        a.ins(ldstp(true, false, 2, T0, T1, X0, 136));
+        a.ins(ldst_uimm(3, 1, false, 11, X0, 152));
+        a.ins(add_reg(1, 12, T0, 11, 0, 3));
+        a.ins(add_imm(1, 12, 12, 15));
+        a.ins(logic_imm(Logic::And, 1, 12, 12, u32(bitmask_imm(~u64{15}, 1))));
+        a.ins(add_ext(true, SP, SP, 12, 3, 0));
+        a.ins(mov_sp(12, SP));
+        a.ins(add_imm(1, 13, X0, 160));
+        for (u32 from : {13u, T1}) {
+            u32 left = from == 13 ? T0 : 11;
+            a.ins(cbz(1, left, 5 * 4));
+            a.ins(ldst_post(3, 1, false, 14, from, 8));
+            a.ins(ldst_post(3, 0, false, 14, 12, 8));
+            a.ins(sub_imm(1, left, left, from == 13 ? 8 : 1));
+            a.ins(b(-4 * 4));
+        }
+        for (u32 k = 0; k < 8; k += 2) a.ins(ldstp(true, true, 2, k, k + 1, 19, i32(64 + 8 * k)));
+        a.ins(ldst_uimm(3, 1, false, X8, 19, 128));
+        for (u32 k = 0; k < 8; k += 2) a.ins(ldstp(true, false, 2, k, k + 1, 19, i32(8 * k)));
+        a.ins(blr(16));
+        a.ins(ldstp(false, false, 2, 0, 1, 19, 0));
+        for (u32 k = 0; k < 4; k += 2) a.ins(ldstp(false, true, 2, k, k + 1, 19, i32(64 + 8 * k)));
+        a.ins(mov_sp(SP, FP));
+        a.ins(ldst_uimm(3, 1, false, 19, SP, 16));
+        a.ins(ldstp(true, false, 1, FP, LR, SP, 32));
+        a.ins(ret());
+        return true;
+    }
+    if (n == "__ftl_native_enter") {
+        a.ins(ldstp(false, false, 3, FP, 17, SP, -16));
+        a.ins(mov_sp(FP, SP));
+        a.ins(sub_imm(1, SP, SP, 176));
+        for (u32 k = 0; k < 8; k += 2) a.ins(ldstp(false, false, 2, k, k + 1, SP, i32(8 * k)));
+        for (u32 k = 0; k < 8; k += 2) a.ins(ldstp(false, true, 2, k, k + 1, SP, i32(64 + 8 * k)));
+        a.ins(add_imm(1, 16, FP, 16));
+        a.ins(ldstp(false, false, 2, X8, 16, SP, 128));
+        a.ins(ldst_uimm(3, 0, false, LR, SP, 144));
+        auto slot = find(m.globals, "__ftl_tls_slot", &Global::name);
+        if (slot != m.globals.end()) {
+            i32 g = i32(slot - m.globals.begin());
+            a.ins(mrs_tpidrro(T0));
+            a.ins(logic_imm(Logic::And, 1, T0, T0, u32(bitmask_imm(~u64{7}, 1))));
+            mov_addr(a, out.data, T1, g, false, false);
+            a.ins(ldst_uimm(3, 1, false, T1, T1, 0));
+            a.ins(ldst_reg(3, 1, false, T0, T0, T1));
+            a.ins(cbnz(1, T0, 8));
+            emit_call(out, find_function(m, "__ftl_host_attach"));
+        }
+        a.ins(mov_sp(X0, SP));
+        a.ins(ldst_uimm(3, 1, false, 16, SP, 144));
+        a.ins(blr(16));
+        a.ins(ldstp(true, false, 2, 0, 1, SP, 0));
+        for (u32 k = 0; k < 4; k += 2) a.ins(ldstp(true, true, 2, k, k + 1, SP, i32(64 + 8 * k)));
+        a.ins(mov_sp(SP, FP));
+        a.ins(ldstp(true, false, 1, FP, LR, SP, 16));
+        a.ins(ret());
+        return true;
+    }
     if (n == "__ftl_fnptr_raw") {
         for (u32 w : {0xF140401Fu, 0x54000103u, 0xAA0003F0u, 0xAA0103E0u, 0xAA0203E1u, 0xAA0303E2u, 0xAA0403E3u,
                       0xAA0503E4u, 0xD61F0200u, 0xD2800000u, 0x2F00E400u, 0xD65F03C0u})
@@ -2487,10 +2551,17 @@ void generate(Function* f, const Module& m, FuncCode& out, bool optimized) {
                 for (char c : m.strings[asm_arg(i)]) out.a.code.push_back(u8(c));
                 return;
             }
+    auto enter = [&] {
+        if (!f->native_entry) return;
+        out.a.ins(mov_reg(1, 17, LR));
+        emit_call(out, find_function(m, "__ftl_native_enter"));
+    };
+    enter();
     FuncGen g(*f, m, out, optimized, false);
     g.run();
     if (!g.out_of_range) return;
     out.a.code.clear(), out.data.clear(), out.calls.clear();
+    enter();
     FuncGen(*f, m, out, optimized, true).run();
 }
 

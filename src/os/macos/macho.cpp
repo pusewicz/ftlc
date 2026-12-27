@@ -195,9 +195,18 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (fresh) ro.put(m.strings[i].c_str(), m.strings[i].size() + 1);
     }
     put_globals(ro, Text);
+    u64 thunk_size = round_page(8 * m.native_entries.size());
+    if (thunk_size >= u64{1} << 20) fatal("too many function pointers for a program that links dynamic libraries");
+    if (thunk_size) ro.data.resize(round_page(ro.end()) - ro.addr, 0);
+    u64 thunks = ro.end();
+    for (usize k = 0; k < thunk_size / 8; ++k) {
+        u32 w[2] = {0x58000011u | u32(thunk_size / 4) << 5, 0xD61F0220u};
+        ro.put(w, sizeof w);
+    }
     Bytes con{round_page(ro.end())};
-    u64 got = con.addr;
-    con.data.resize(imports.size() * 8, 0);
+    con.data.resize(thunk_size, 0);
+    u64 got = con.end();
+    con.data.resize(thunk_size + imports.size() * 8, 0);
     put_globals(con, Const);
     Bytes data{round_page(con.end())};
     put_globals(data, Data);
@@ -240,6 +249,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     Vec<u64> pointers;
     auto pointer = [&](u64 at, u64 v) { (at < data.addr ? con : data).set(at, v), pointers.push_back(at); };
     pointer(tcb, tcb);
+    for (usize k = 0; k < m.native_entries.size(); ++k)
+        if (const Function* f = m.native_entries[k]; f && f->text_pos >= 0) pointer(con.addr + 8 * k, text_addr + u64(f->text_pos));
     for (usize i = 0; i < m.globals.size(); ++i) {
         const auto& g = m.globals[i];
         if (g.zero || !glob_live[i]) continue;
@@ -248,6 +259,10 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                                          : str_addr[r.string_index]) + u64(r.addend);
             pointer(glob_addr[i] + r.offset, v);
             if (g.tls) pointer(glob_addr[i] + r.offset + 64 + tls_init, v);
+        }
+        if (g.name == "__ftl_native_info" && g.size == 32) {
+            pointer(glob_addr[i], thunks), pointer(glob_addr[i] + 8, con.addr);
+            data.set(glob_addr[i] + 16, thunk_size), data.set(glob_addr[i] + 24, native_function_base);
         }
         if (g.name == "__ftl_tls_info" && g.size == 40) {
             pointer(glob_addr[i], tls_image), pointer(glob_addr[i] + 16, tcb);
@@ -421,7 +436,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         file += s;
         return u32(file.size() - s.size());
     };
-    String rebase = rebase_opcodes(pointers, segs), bind = bind_opcodes(imports, 2, 0);
+    String rebase = rebase_opcodes(pointers, segs), bind = bind_opcodes(imports, 2, got - con.addr);
     u32 rebase_off = blob(rebase), bind_off = blob(bind), exports_off = exports.empty() ? 0 : blob(exports),
         sym_off = blob(symbols), str_off = blob(strings);
     file.append((16 - file.size() % 16) % 16, '\0');

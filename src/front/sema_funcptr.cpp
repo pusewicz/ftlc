@@ -99,7 +99,7 @@ i64 Parser::func_id(Func* f, Type* sig) {
         if (auto it = c_view_first_.find(f); it != c_view_first_.end()) f = it->second;
     i64& id = func_ids_[f];
     if (!id) {
-        id = first_func_id + i64(func_by_id_.size());
+        id = next_func_id();
         func_by_id_.push_back(f);
         addr_taken_[sig_key(view != f ? visible_func_type(f) : sig)].push_back(f);
     }
@@ -1775,11 +1775,18 @@ bool Parser::build_fn_dispatchers() {
         Var* idv = d->params[d->fp_id];
         Stmt* sw = mk_stmt(StmtKind::Switch, loc);
         Expr* id_e = var_node(idv, long_type, loc);
+        bool native = native_ && !info.wrapper;
+        if (native) {
+            Expr* at = bin(ExprKind::Sub, ulong_type, cast(id_e, ulong_type), int_lit(native_func_base, ulong_type, loc));
+            Expr* again = bin(ExprKind::Sub, ulong_type, cast(var_node(idv, long_type, loc), ulong_type), int_lit(native_func_base, ulong_type, loc));
+            id_e = cast(bin(ExprKind::BitOr, ulong_type, bin(ExprKind::Shr, ulong_type, at, int_lit(3, int_type, loc)),
+                            bin(ExprKind::Shl, ulong_type, again, int_lit(61, int_type, loc))), long_type);
+        }
         sw->expr = id_e;
         Stmt* body = mk_stmt(StmtKind::Block, loc);
         auto add_case = [&](i64 v) {
             Stmt* cs = mk_stmt(StmtKind::Case, loc);
-            cs->case_value = v;
+            cs->case_value = native ? (v - native_func_base) >> 3 : v;
             sw->list().push_back(cs);
             body->list().push_back(cs);
         };
@@ -1853,7 +1860,7 @@ bool Parser::build_fn_dispatchers() {
             if (raw && from_data) raw_fn = runtime_func("__ftl_fnptr_raw");
             i64 span = 0;
             for (Func* f : *all) span = max(span, func_ids_[f]);
-            table = raw && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
+            table = !native && raw && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
         }
         d->fp_table.clear();
         auto unknown = [](const Func* f) { return !f->body && f->ty->noproto; };
@@ -1891,6 +1898,9 @@ bool Parser::build_fn_dispatchers() {
         bool wide = (open || (data_other && info.fty->variadic)) && !info.noproto && !info.wrapper && !(open ? fp_wide_fns_ : fp_data_fns_).empty()
             && fp_words(info.fty);
         auto no_function = [&](Stmt* to) {
+            if (native)
+                return native_call_body(d, first, d->fp_id > d->hidden ? usize(d->fp_id) : d->ty->params.size(),
+                                        info.fty->base, var_node(idv, long_type, loc), to->list(), loc);
             if (raw_fn && !wide) return returned(to, fp_raw_call(raw_fn, fn_, info.fty->base, loc));
             if (wide) {
                 if (raw_fn) to->list().push_back(fp_raw_test(raw_fn, fn_, info.fty->base, loc));

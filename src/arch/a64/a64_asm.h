@@ -135,6 +135,7 @@ inline u32 cbnz(u32 sf, u32 rt, i64 off) {
     return 0x35000000u | sf << 31 | (u32(off >> 2) & 0x7FFFF) << 5 | rt;
 }
 inline u32 br(u32 rn) { return 0xD61F0000u | rn << 5; }
+inline u32 blr(u32 rn) { return 0xD63F0000u | rn << 5; }
 inline u32 ret() { return 0xD65F03C0u; }
 inline u32 adr(u32 rd, i64 off) {
     auto o = u32(off);

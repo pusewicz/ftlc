@@ -9387,7 +9387,7 @@ void Parser::drain_lazy() {
         }
         finish_polymorphism();
         if (big_zero_fill_ && !prog_.memset) prog_.memset = rt("memset");
-    } while (!lazy_queue_.empty() || build_fn_dispatchers() || run_static_inits() || use_crtp_members());
+    } while (!lazy_queue_.empty() || build_fn_dispatchers() || build_native_glue() || run_static_inits() || use_crtp_members());
 }
 
 bool Parser::wrapper_accepts(Type* w, Type* arg) {

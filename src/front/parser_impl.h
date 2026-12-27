@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "os/macos/dylib.h"
 #include "arch/x64/att_asm.h"
 #include "front/hooks.h"
 #include "front/conversion_sequence.h"
@@ -3292,9 +3293,25 @@ class Parser {
     usize fp_cands_epoch_ = 0;
     UnorderedMap<Func*, i64> func_ids_;
     Vec<Func*> func_by_id_;
-    static constexpr i64 first_func_id = 16;
+    static constexpr i64 first_func_id = 16, native_func_base = native_function_base;
+    const bool native_ = native_linking();
+    bool native_finishing_ = false;
+    Vec<Func*> native_uses_, native_entries_;
+    usize native_done_ = 0;
+    i64 next_func_id() const {
+        return native_ ? native_func_base + 8 * i64(func_by_id_.size()) : first_func_id + i64(func_by_id_.size());
+    }
+    bool native_vararg_by_address(const Type* t) const;
+    Expr* native_at(Expr* base, u32 off, Type* t, SrcLoc loc);
+    Expr* native_move(Expr* buffer, Expr* object, Type* t, u32 off, bool to_buffer, SrcLoc loc);
+    void native_check(const Type* t, SrcLoc loc);
+    void native_call_body(Func* f, usize first, usize end, Type* ret, Expr* target, Vec<Stmt*>& out, SrcLoc loc);
+    Func* native_entry(Func* f, i64 k);
+    bool native_callable(const Func* f) const;
+    bool build_native_glue();
     Func* func_of_id(i64 id) const {
-        u64 k = u64(id - first_func_id);
+        u64 k = u64(id - (native_ ? native_func_base : first_func_id));
+        if (native_) k = std::rotr(k, 3);
         return k < func_by_id_.size() ? func_by_id_[k] : nullptr;
     }
     usize fid_unit_start_ = 0;

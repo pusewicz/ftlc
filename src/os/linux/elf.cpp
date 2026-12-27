@@ -320,6 +320,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                 patch_or(r.at, u32((addr & 0xFFF) >> scale) << 10);
                 break;
             }
+            case RelocKind::A64GotPage21:
+            case RelocKind::A64GotLo12: fatal("internal: a GOT relocation in a static program");
             case RelocKind::CallRel32: {
                 if (r.func->text_pos < 0 && r.func->undefined) break;
                 if (r.func->text_pos < 0) fatal("internal: call to unemitted function '{}'", r.func->name);

@@ -22,9 +22,7 @@
 #include "support/track.h"
 #include "ir/passes.h"
 #include "version.h"
-#if defined(FTL_OS_MACOS)
 #include "os/macos/dylib.h"
-#endif
 
 extern char** environ;
 
@@ -354,7 +352,7 @@ static bool native_option(Options& o, int& i, int argc, char** argv) {
 bool runtime_library(StringView n);
 
 static void load_native_libraries(Options& o) {
-    if (o.preprocess || o.compile_only) return;
+    if (o.preprocess || o.compile_only || o.syntax_only) return;
     for (const String& p : o.rpaths) Ftl::native_add_rpath(p);
     o.search.lib_dirs = o.lib_dirs;
     StringSet dynamic;

@@ -8,6 +8,16 @@ namespace Ftl {
 
 inline constexpr long native_function_base = 0x5F0000000000;
 
+enum NativeSlot : u32 {
+    native_ints = 0,
+    native_floats = 64,
+    native_result = 128,
+    native_stack = 136,
+    native_varargs = 144,
+    native_vararg_count = 152,
+    native_stack_args = 160
+};
+
 struct NativeSymbol {
     u32 library = 0;
     bool weak = false, tls = false;

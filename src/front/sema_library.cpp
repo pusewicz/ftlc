@@ -4210,7 +4210,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         bool two = (is_sf(t) && t->size == 16) || is_i128(t);
         i64 step = two ? 16 : 8;
         bool by_address = native_vararg_by_address(t);
-        if (!cxx() && t->is_struct() && t->size > 8 && !by_address) step = (t->size + 7) / 8 * 8;
+        if (c_vararg(t) && t->is_struct() && t->size > 8 && !by_address) step = (t->size + 7) / 8 * 8;
         Expr* bumped = compound_assign(ExprKind::Add, ap, int_lit(step, long_type), loc);
         Expr* p = binary(ExprKind::Sub, bumped, int_lit(step, long_type), loc);
         if (t->is_float() && t->size == 4) return cast(pun(deref(cast(p, ptr(double_type)), loc)), t);
@@ -4224,7 +4224,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
                                         index(var_ref(pw, loc), int_lit(h, long_type), loc)));
             return comma(seq, var_ref(tmp, loc));
         }
-        if (by_address || (cxx() && t->is_class() && !(t->is_struct() && t->size <= 8)))
+        if (by_address || (!c_vararg(t) && t->is_class() && !(t->is_struct() && t->size <= 8)))
             return deref(deref(cast(p, ptr(ptr(t))), loc), loc);
         return pun(deref(cast(p, ptr(t)), loc));
     }

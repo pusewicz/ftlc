@@ -132,6 +132,11 @@ Expr* Parser::func_address(Func* f, SrcLoc loc) {
             return cast(var_ref(g, loc), ptr(vt));
         }
     }
+    if (native_ && !f->body && !f->cls && !static_init_) [[unlikely]]
+        if (const NativeSymbol* s = native_symbol(interner().name(f->name)); s && s->weak) {
+            Expr* present = bin(ExprKind::Ne, int_type, cast(addr_of(var_ref(native_var(f), loc)), long_type), int_lit(0, long_type, loc));
+            return cast(bin(ExprKind::Mul, long_type, cast(present, long_type), int_lit(id, long_type, loc)), ptr(vt));
+        }
     return int_lit(id, ptr(vt), loc);
 }
 

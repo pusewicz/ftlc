@@ -2,9 +2,6 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 #include "front/parser_impl.h"
-#if defined(FTL_OS_MACOS)
-#include "os/macos/dylib.h"
-#endif
 
 namespace Ftl {
 

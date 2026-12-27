@@ -8,16 +8,6 @@ namespace Ftl {
 
 namespace {
 
-enum NativeSlot : u32 {
-    native_ints = 0,
-    native_floats = 64,
-    native_result = 128,
-    native_stack = 136,
-    native_varargs = 144,
-    native_vararg_count = 152,
-    native_stack_args = 160
-};
-
 struct NativeShape {
     enum Kind : u8 { None, Int, Float, Floats, Small, Indirect, Unsupported } kind = None;
     u32 size = 0, align = 1, elem = 0, count = 0;
@@ -41,9 +31,13 @@ bool float_leaves(const Type* t, u32 off, u32& elem, Vec<u32>& at) {
         return true;
     }
     if (!t->is_struct() || !t->sd) return false;
+    Vec<u32> own;
     for (const Field& f : t->sd->fields)
-        if (f.bit_width || !float_leaves(f.ty, off + f.offset, elem, at)) return false;
-    return true;
+        if (f.bit_width || !float_leaves(f.ty, f.offset, elem, own)) return false;
+    if (own.size() * elem != t->size) return false;
+    for (u32 o : own)
+        if (!contains(at, off + o)) at.push_back(off + o);
+    return at.size() <= 4;
 }
 
 struct NativeArgs {
@@ -65,7 +59,6 @@ struct NativeArgs {
                 return {NativePlace::Stack, on_stack(s.size, s.elem)};
             case NativeShape::Small: {
                 u32 words = (s.size + 7) / 8;
-                if (s.align > 8) ints = (ints + 1) & ~1u;
                 if (ints + words <= 8) return ints += words, NativePlace{NativePlace::Ints, ints - words};
                 ints = 8;
                 return {NativePlace::Stack, on_stack(8 * words, max(s.align, 8u))};
@@ -87,9 +80,10 @@ static NativeShape native_shape(const Type* t) {
     if (t->is_float() && t->is_scalar())
         return s.kind = NativeShape::Float, s.elem = s.size, s.count = 1, s;
     if (t->kind == TypeKind::Ref || (t->is_scalar() && t->size <= 8)) return s.kind = NativeShape::Int, s;
-    if (!t->is_struct() || !t->sd) return s.kind = NativeShape::Unsupported, s;
+    if (!t->is_struct() || !t->sd || !trivially_copyable(const_cast<Type*>(t))) return s.kind = NativeShape::Unsupported, s;
+    if (t->size == 1 && t->sd->fields.empty()) return s;
     Vec<u32> at;
-    if (float_leaves(t, 0, s.elem, at) && !at.empty() && at.size() * s.elem == s.size)
+    if (float_leaves(t, 0, s.elem, at) && !at.empty())
         return s.kind = NativeShape::Floats, s.count = u32(at.size()), s;
     s.kind = s.size <= 16 ? NativeShape::Small : NativeShape::Indirect;
     return s;
@@ -97,8 +91,12 @@ static NativeShape native_shape(const Type* t) {
 
 namespace {
 
+bool Parser::c_vararg(const Type* t) const {
+    return !cxx() || (native_ && trivially_copyable(const_cast<Type*>(t)));
+}
+
 bool Parser::native_vararg_by_address(const Type* t) const {
-    return native_ && !cxx() && t->is_struct() && !is_sf(t) && native_shape(t).kind == NativeShape::Indirect;
+    return native_ && c_vararg(t) && t->is_struct() && !is_sf(t) && native_shape(t).kind == NativeShape::Indirect;
 }
 
 Expr* Parser::native_at(Expr* base, u32 off, Type* t, SrcLoc loc) {
@@ -242,6 +240,12 @@ Func* Parser::native_entry(Func* f, i64 k) {
     else if (r.kind == NativeShape::Float)
         out.push_back(expr_stmt(bin(ExprKind::Assign, ret, native_at(buffer(), native_floats, ret, loc), c), loc));
     else out.push_back(expr_stmt(c, loc));
+    if (exc_active_ && prog_.uncaught) {
+        Stmt* thrown = mk_stmt(StmtKind::If, loc);
+        thrown->expr = var_ref(exc_active_, loc);
+        thrown->body = expr_stmt(call(prog_.uncaught, {}, loc), loc);
+        out.push_back(thrown);
+    }
     if (made && r.kind != NativeShape::None)
         out.push_back(expr_stmt(native_move(buffer(), var_node(made, made->ty, loc), made->ty,
                                             r.kind == NativeShape::Floats ? native_floats : native_ints, true, loc), loc));
@@ -256,6 +260,12 @@ bool Parser::native_callable(const Func* f) const {
     return ok(f->ty->base) && std::all_of(f->ty->params.begin() + f->hidden, f->ty->params.end(), ok);
 }
 
+Var* Parser::native_var(Func* f) {
+    Var*& at = native_vars_[f];
+    if (!at) at = new_global(String(interner().name(f->name)), char_type), at->undefined = true;
+    return at;
+}
+
 bool Parser::build_native_glue() {
     if (!native_ || !native_finishing_) return false;
     bool changed = false;
@@ -265,9 +275,8 @@ bool Parser::build_native_glue() {
         StringView name = interner().name(f->name);
         if (f->body || f->lazy || f->queued || !native_symbol(name)) continue;
         SrcLoc loc = f->loc;
-        Var* at = new_global(String(name), char_type);
-        at->undefined = true;
-        native_vars_.emplace(f, at);
+        Var* at = native_var(f);
+        native_bound_.insert(f);
         f->params.clear();
         for (Type* t : f->ty->params) f->params.push_back(new_var(0, t));
         if (f->ty->variadic) f->params.push_back(f->va = new_var(0, ptr(char_type)));
@@ -283,11 +292,11 @@ bool Parser::build_native_glue() {
     for (; native_entries_.size() < func_by_id_.size(); changed = true) {
         Func* f = func_by_id_[native_entries_.size()];
         while (f->link) f = f->link;
-        auto raw = native_vars_.find(f);
-        native_imports_.push_back(raw == native_vars_.end() ? nullptr : raw->second);
+        native_imports_.push_back(native_bound_.contains(f) ? native_var(f) : nullptr);
         native_entries_.push_back(!native_imports_.back() && native_callable(f) ? native_entry(f, i64(native_entries_.size())) : nullptr);
     }
-    if (changed && call) {
+    if (call && (changed || !native_edges_built_)) {
+        native_edges_built_ = changed = true;
         SrcLoc loc{};
         use(call);
         Func* edges = runtime_func("__ftl_native_edges");

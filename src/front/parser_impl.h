@@ -3295,15 +3295,18 @@ class Parser {
     Vec<Func*> func_by_id_;
     static constexpr i64 first_func_id = 16, native_func_base = native_function_base;
     const bool native_ = native_linking();
-    bool native_finishing_ = false;
+    bool native_finishing_ = false, native_edges_built_ = false;
     Vec<Func*> native_uses_, native_entries_;
     Vec<Var*> native_imports_;
     UnorderedMap<const Func*, Var*> native_vars_;
+    UnorderedSet<const Func*> native_bound_;
     usize native_done_ = 0;
     i64 next_func_id() const {
         return native_ ? native_func_base + 8 * i64(func_by_id_.size()) : first_func_id + i64(func_by_id_.size());
     }
+    bool c_vararg(const Type* t) const;
     bool native_vararg_by_address(const Type* t) const;
+    Var* native_var(Func* f);
     Expr* native_at(Expr* base, u32 off, Type* t, SrcLoc loc);
     Expr* native_move(Expr* buffer, Expr* object, Type* t, u32 off, bool to_buffer, SrcLoc loc);
     void native_check(const Type* t, SrcLoc loc);

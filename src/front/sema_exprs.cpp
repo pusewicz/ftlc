@@ -275,6 +275,11 @@ Expr* Parser::call(Func* f, Vec<Expr*> args, SrcLoc loc) {
                 }
         args[i] = i < ps.size() ? convert_arg(args[i], ps[i]) : promote_vararg(args[i]);
     }
+    if (native_ && packs_varargs(f) && !f->body && native_symbol(interner().name(f->name)))
+        for (usize i = ps.size(); i < args.size(); ++i)
+            if (const Type* t = args[i]->ty; t->is_struct() && t->align > 8 && t->size <= 16)
+                fatal(args[i]->loc, "a variadic argument of type '{}', aligned to {} bytes, to a dynamic library is not "
+                      "supported by FTLC yet", Types::display(args[i]->ty), t->align);
     if (packs_varargs(f) && !unevaluated()) args = pack_varargs(std::move(args), ps.size(), loc);
     if (e->b && !temps_.empty()) {
         note_exc_first();
@@ -393,7 +398,7 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
         bool two = (is_sf(t) && t->size == 16) || is_i128(const_cast<Type*>(t));
         nslots += two;
         if (native_vararg_by_address(t)) continue;
-        if (!cxx() && t->is_struct() && !two && !is_sf(t) && !is_i128(const_cast<Type*>(t))) nslots += (t->size + 7) / 8 - (t->size != 0);
+        if (c_vararg(t) && t->is_struct() && !two && !is_sf(t) && !is_i128(const_cast<Type*>(t))) nslots += (t->size + 7) / 8 - (t->size != 0);
         if (is_ld(t) || ((t->kind == TypeKind::Ptr || t->kind == TypeKind::Array) && t->base && is_ld(t->base)))
             ld_used_ = true;
     }
@@ -427,7 +432,7 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
             Var* copy = new_temp(Types::unqual(x->ty), loc);
             seq = comma(seq, assign(var_ref(copy, loc), x));
             seq = comma(seq, assign(slot, cast(addr_of(var_ref(copy, loc)), long_type)));
-        } else if (x->ty->is_struct() && (x->ty->size <= 8 || !cxx())) {
+        } else if (x->ty->is_struct() && (x->ty->size <= 8 || c_vararg(x->ty))) {
             seq = comma(seq, assign(deref(cast(addr_of(slot), ptr(x->ty)), loc), x));
             if (x->ty->size > 8) at += (x->ty->size + 7) / 8 - 1;
         } else if (cxx() && x->ty->is_class()) {

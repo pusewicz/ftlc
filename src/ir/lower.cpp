@@ -7,9 +7,7 @@
 #include "ir/alias.h"
 #include "ir/passes.h"
 #include "ir/x86_vops.h"
-#if defined(FTL_OS_MACOS)
 #include "os/macos/dylib.h"
-#endif
 
 #include <atomic>
 #include <deque>
@@ -312,6 +310,9 @@ static Vec<Pair<Var*, u32>> section_bounds(Program& prog) {
         if (auto it = named.find(section); it != named.end()) {
             v->undefined = v->weak_undef = false;
             bounds.push_back({v, it->second << 1 | stop});
+        } else if (macho && v->undefined) {
+            v->undefined = v->weak_undef = false;
+            bounds.push_back({v, interner().intern(section) << 1});
         }
     }
     return bounds;
@@ -368,7 +369,7 @@ static void place_sections(LowerShared& sh, const Vec<Pair<Var*, u32>>& bounds) 
         v->id = it->second;
     }
     for (auto [v, key] : bounds) {
-        i32 obj = object.at(key >> 1);
+        i32 obj = object.try_emplace(key >> 1, v->id).first->second;
         moved[v->id] = {obj, key & 1 ? gs[obj].size : 0};
         sh.section_at[v] = moved[v->id].second;
         v->id = obj;
@@ -407,7 +408,7 @@ class Lowerer {
             if (weak_undef(f)) std::fill(g->data.begin(), g->data.end(), 0);
         for (auto& [g, off, f] : prog.weak_inits)
             if (weak_undef(f)) std::fill_n(g->data.begin() + off, target_ptr_size, 0);
-        Vec<Pair<Var*, u32>> bounds = prog.section_vars.empty() ? Vec<Pair<Var*, u32>>{} : section_bounds(prog);
+        Vec<Pair<Var*, u32>> bounds = !target_os_macos && prog.section_vars.empty() ? Vec<Pair<Var*, u32>>{} : section_bounds(prog);
         mod.globals.reserve(prog.globals.size());
         for (Var* g : prog.globals) {
             Global& gl = mod.globals.emplace_back();
@@ -443,7 +444,7 @@ class Lowerer {
                 if (!r.target) mod.string_used[r.string_index] = true;
             }
         }
-        if (!prog.section_vars.empty()) place_sections(sh, bounds);
+        if (!prog.section_vars.empty() || !bounds.empty()) place_sections(sh, bounds);
         LoweredRefs top;
         u64 bodies = 0;
         for (Func* f : prog.funcs) bodies += f->body ? (16 + 8 * f->locals.size()) * work_ns : 0;

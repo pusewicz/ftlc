@@ -116,6 +116,9 @@ int __ftl_endl_lazy(void) {
 void (*__ftl_atexit_hook)(void);
 int (*__ftl_fflush_hook)(void);
 void (*__ftl_statics_hook)(void);
+#if defined(__APPLE__)
+void __ftl_native_exit(int code);
+#endif
 long* __ftl_static_seq_p;
 void __ftl_statics_register(long* seq, void (*fn)(void)) {
   __ftl_static_seq_p = seq;
@@ -177,6 +180,9 @@ void __ftl_exit(int code) {
   if (__ftl_atexit_hook) __ftl_atexit_hook();
   if (__ftl_fflush_hook) __ftl_fflush_hook();
   __ftl_flush();
+#if defined(__APPLE__)
+  if (__builtin_ftl_native()) __ftl_native_exit(code);
+#endif
   __builtin_syscall(__FTL_NR_exit_group, code);
 }
 void exit(int code) { __ftl_exit(code); }

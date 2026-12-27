@@ -233,6 +233,7 @@ struct StructDef {
     bool std_vector = false;
     bool std_string = false;
     bool vec_members = false;
+    bool gnu_vector = false;
     bool dtor_observable = false;
     bool dtor_hidden = false;
     bool dtor_checked = false;
@@ -780,6 +781,7 @@ struct Program {
     Vec<Func*> roots;
     Vec<Func*> native_entries;
     Vec<Var*> native_imports;
+    Vec<Pair<u32, u32>> native_exports;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
 
     Var* exc_active = nullptr;

@@ -188,6 +188,9 @@ int __ftl_live_threads = 1;
 __thread void (*__ftl_exit_notes_run)(void);
 void __ftl_thread_exit(void* r) {
   struct __ftl_thread* t = __ftl_self_thread;
+#if defined(__APPLE__)
+  if (__builtin_ftl_native() && t && !t->fn) __darwin_pthread_exit(r);
+#endif
   __FTL_HANDLE(t)->result = r;
   __ftl_tls_fini();
   __ftl_tls_dtors();

@@ -1051,6 +1051,7 @@ Type* Parser::gnu_vector(Type* elem, i64 bytes, SrcLoc loc) {
     mark_member_name(t->sd->fields.back().name);
     t->sd->complete = true;
     t->sd->dtor_checked = true;
+    t->sd->gnu_vector = true;
     gnu_vectors_.insert(t->sd);
     return t;
 }

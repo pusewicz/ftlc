@@ -271,6 +271,8 @@ struct Options {
     Tri x87_long_double = Tri::Default;
     u8 pic = 0, pie = 0;
     bool reactor = false;
+    bool dylib = false;
+    Ftl::NativeLibrary dylib_name;
     bool c_before_c23 = false;
     bool gnu89_inline = false;
     bool compile_only = false;
@@ -303,6 +305,24 @@ static void native_library(Options& o, String name, bool weak) {
     o.natives.push_back({Ftl::NativeKind::Library, std::move(name), weak});
 }
 
+static bool dylib_word(Options& o, StringView flag, const String& value) {
+    if (flag == "-install_name") return o.dylib_name.install_name = value, true;
+    bool current = flag == "-current_version";
+    if (!current && flag != "-compatibility_version") return false;
+    u32 part[3] = {}, n = 0;
+    bool bad = value.empty() || value.back() == '.', digit = false;
+    for (char c : value) {
+        if (c == '.') bad |= !digit || ++n > 2;
+        else bad |= c < '0' || c > '9';
+        if (bad) break;
+        digit = c != '.';
+        if (digit) bad = (part[n] = part[n] * 10 + u32(c - '0')) > (n ? 255u : 65535u);
+    }
+    if (bad) option_error("'%s': '%s' is not a version", String(flag).c_str(), value.c_str());
+    (current ? o.dylib_name.current_version : o.dylib_name.compatibility_version) = part[0] << 16 | part[1] << 8 | part[2];
+    return true;
+}
+
 static void linker_word(Options& o, String w) {
     String flag = std::exchange(o.linker_flag, {});
     if (flag == "-rpath") o.rpaths.push_back(std::move(w));
@@ -312,7 +332,9 @@ static void linker_word(Options& o, String w) {
     else if (flag == "-l") native_library(o, std::move(w), false);
     else if (flag == "-L") o.lib_dirs.push_back(std::move(w));
     else if (flag == "-F") o.search.framework_dirs.push_back(std::move(w));
-    else if (w == "-rpath" || w == "-framework" || w == "-weak_framework" || w == "-weak_library" || w == "-l"
+    else if (dylib_word(o, flag, w)) return;
+    else if (w == "-install_name" || w == "-current_version" || w == "-compatibility_version" || w == "-rpath"
+             || w == "-framework" || w == "-weak_framework" || w == "-weak_library" || w == "-l"
              || w == "-L" || w == "-F")
         o.linker_flag = std::move(w);
     else if (w.starts_with("-weak-l")) native_library(o, w.substr(7), true);
@@ -331,6 +353,8 @@ static bool native_option(Options& o, int& i, int argc, char** argv) {
         o.natives.push_back({Ftl::NativeKind::Framework, value(), a == "-weak_framework"});
     else if (a == "-weak_library" && next) o.natives.push_back({Ftl::NativeKind::File, value(), true});
     else if (a == "-rpath" && next) o.rpaths.push_back(value());
+    else if (a == "-shared" || a == "-dynamiclib") o.dylib = true;
+    else if ((a == "-install_name" || a == "-current_version" || a == "-compatibility_version") && next) dylib_word(o, a, value());
     else if (a == "-Xlinker" && next) linker_word(o, value());
     else if (a.starts_with("-weak-l") && a.size() > 7) native_library(o, a.substr(7), true);
     else if (a.starts_with("-F") && (a.size() > 2 || next))
@@ -352,7 +376,12 @@ static bool native_option(Options& o, int& i, int argc, char** argv) {
 bool runtime_library(StringView n);
 
 static void load_native_libraries(Options& o) {
-    if (o.preprocess || o.compile_only || o.syntax_only) return;
+    if (o.preprocess || o.compile_only) return;
+    if (o.dylib) {
+        if (o.dylib_name.install_name.empty()) o.dylib_name.install_name = o.output;
+        Ftl::native_set_output(o.dylib_name);
+    }
+    if (o.syntax_only) return;
     for (const String& p : o.rpaths) Ftl::native_add_rpath(p);
     o.search.lib_dirs = o.lib_dirs;
     StringSet dynamic;
@@ -496,6 +525,8 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "-framework <name>, -F <dir>\tlink a framework\n"
      "-weak-l<name>, -weak_framework <name>\tweak linking\n"
      "-rpath <dir>\twhere dyld looks for @rpath dylibs\n"
+     "-shared, -dynamiclib\tmake a dylib\n"
+     "-install_name <name>\tthe name programs load the dylib by\n"
      "-Wl,<options>\tlinker options: the ones above have an effect\n"
      "-static, -s\thave no effect\n"
 #else
@@ -933,7 +964,8 @@ bool takes_value(StringView a) {
         || a == "--pgo-train" || a == "--embed-directory"
         || (Ftl::target_os_macos
             && (a == "-arch" || a == "-isysroot" || a == "-framework" || a == "-weak_framework" || a == "-weak_library"
-                || a == "-rpath" || a == "-F"));
+                || a == "-rpath" || a == "-F" || a == "-install_name" || a == "-current_version"
+                || a == "-compatibility_version"));
 }
 
 int asm_extension(StringView path) {
@@ -1162,7 +1194,8 @@ Options parse_args(int argc, char** argv) {
             if (StringView p = StringView(a).substr(a.starts_with("-fno-") ? 5 : 2);
                 p == "pic" || p == "PIC" || p == "pie" || p == "PIE") {
                 o.pic = a[2] == 'n' ? 0 : p[1] == 'I' ? 2 : 1, o.pie = p[2] == 'e' || p[2] == 'E' ? o.pic : 0;
-                if (o.pic) note_no_effect(a + " has no effect: FTLC's executables load at a fixed address");
+                if (o.pic && !(o.pie == 0 && std::any_of(argv + 1, argv + argc, [](StringView w) { return w == "-shared" || w == "-dynamiclib"; })))
+                    note_no_effect(a + " has no effect: FTLC's executables load at a fixed address");
             }
             if (a == "-fopenmp-simd" || a == "-fno-openmp-simd") continue;
             if (a == "-fopenmp" || a == "-fopenacc" || a.starts_with("-fopenmp-"))
@@ -3251,6 +3284,20 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         emitters = Plugin::with_hook(lx.plugins_used, true);
     Plugin::whole_program = !object;
     parse_setup.main_optional = opt.assembly || object || opt.reactor;
+#if defined(FTL_OS_MACOS)
+    if (Ftl::native_output()) {
+        u64 content = Ftl::fnv_seed;
+        for (usize i = user_start; i < lx.tokens.size(); ++i) {
+            const Token& t = lx.tokens[i];
+            content = (content ^ (u64(t.kind) << 8 | t.suffix)) * 0x100000001B3;
+            if (t.kind == Tok::Ident) content = Ftl::fnv1a(interner().name(t.sym), content);
+            else if (t.kind == Tok::StrLit) content = Ftl::fnv1a(lx.strings[t.str], content);
+            else if (t.kind == Tok::IntLit || t.kind == Tok::FloatLit || t.kind == Tok::CharLit)
+                content = (content ^ u64(t.ival)) * 0x100000001B3;
+        }
+        Ftl::native_place_functions(content);
+    }
+#endif
     Program prog = parse(lx, user_start, cxx);
     if (opt.test_crash == 1) raise(SIGSEGV);
     if (opt.test_crash == 2) Ftl::fatal("internal: a check failed (--test-crash=internal)");

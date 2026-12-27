@@ -796,6 +796,7 @@ struct Module {
     Vec<Pair<Function*, String>> host_exports;
     Vec<Function*> native_entries;
     Vec<i32> native_imports;
+    Vec<Pair<String, u32>> native_exports;
     i64 fn_ids = 0;
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;

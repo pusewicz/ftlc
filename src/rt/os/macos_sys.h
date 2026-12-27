@@ -56,8 +56,18 @@ __FTL_SAME3(int, mprotect, void*, unsigned long, int) __FTL_SAME3(long, readv, i
 __FTL_SAME3(long, writev, int, const void*, int) __FTL_SAME3(int, fchown, int, unsigned, unsigned)
 unsigned __darwin_task_self_trap(void);
 int __darwin_mach_vm_remap(unsigned, unsigned long*, unsigned long, unsigned long, int, unsigned, unsigned long, int, int*, int*, long);
+long __darwin_pthread_getspecific(unsigned long);
 void* __darwin_malloc(unsigned long);
 void __darwin_exit(int);
+int __darwin___cxa_atexit(long, long, long);
+int __darwin_pthread_key_delete(unsigned long);
+int __darwin_os_unfair_lock_trylock(int*);
+void __darwin_os_unfair_lock_unlock(int*);
+int __darwin_mach_vm_read_overwrite(unsigned, unsigned long, unsigned long, unsigned long, unsigned long*);
+long __darwin_dlopen(const char*, int);
+int __darwin_dlclose(void*);
+char* __darwin_dlerror(void);
+int __darwin_mach_vm_deallocate(unsigned, unsigned long, unsigned long);
 long __darwin_dlsym(long, const char*);
 int* __darwin___error(void); long __darwin___getdirentries64(int, void*, unsigned long, long*);
 int __darwin___ulock_wait(unsigned, volatile void*, unsigned long, unsigned);

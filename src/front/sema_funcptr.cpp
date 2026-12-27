@@ -118,6 +118,16 @@ Expr* Parser::func_address(Func* f, SrcLoc loc) {
                        "it directly",
                   n);
     i64 id = func_id(f, vt);
+    if (native_ && !f->body && !f->cls && !f->runtime) [[unlikely]]
+        if (const NativeSymbol* s = native_symbol(interner().name(f->name)); s && f->ty->noproto) {
+            fatal(loc, "'{}' is in a dynamic library and declared without a prototype: declare its parameters",
+                  interner().name(f->name));
+        } else if (s && s->weak) {
+            Func* bound = runtime_func("__ftl_native_bound");
+            use(bound);
+            Expr* at = cast(addr_of(var_ref(native_var(f), loc)), long_type);
+            return cast(call(bound, {at, int_lit(id, long_type, loc)}, loc), ptr(vt));
+        }
     {
         if ((f->attrs & FnAttr::Weak) && !f->runtime && !((!fn_ || static_init_) && f->body)) {
             Var* g = nullptr;
@@ -132,11 +142,6 @@ Expr* Parser::func_address(Func* f, SrcLoc loc) {
             return cast(var_ref(g, loc), ptr(vt));
         }
     }
-    if (native_ && !f->body && !f->cls && !static_init_) [[unlikely]]
-        if (const NativeSymbol* s = native_symbol(interner().name(f->name)); s && s->weak) {
-            Expr* present = bin(ExprKind::Ne, int_type, cast(addr_of(var_ref(native_var(f), loc)), long_type), int_lit(0, long_type, loc));
-            return cast(bin(ExprKind::Mul, long_type, cast(present, long_type), int_lit(id, long_type, loc)), ptr(vt));
-        }
     return int_lit(id, ptr(vt), loc);
 }
 
@@ -1903,9 +1908,16 @@ bool Parser::build_fn_dispatchers() {
         bool wide = (open || (data_other && info.fty->variadic)) && !info.noproto && !info.wrapper && !(open ? fp_wide_fns_ : fp_data_fns_).empty()
             && fp_words(info.fty);
         auto no_function = [&](Stmt* to) {
-            if (native)
-                return native_call_body(d, first, d->fp_id > d->hidden ? usize(d->fp_id) : d->ty->params.size(),
-                                        info.fty->base, var_node(idv, long_type, loc), to->list(), loc);
+            if (native) {
+                usize end = d->fp_id > d->hidden ? usize(d->fp_id) : d->ty->params.size();
+                bool fits = native_type(info.fty->base);
+                for (usize i = first; i < end; ++i) fits &= native_type(d->params[i]->ty);
+                if (fits)
+                    return native_call_body(d, first, end, info.fty->base, var_node(idv, long_type, loc), to->list(), loc);
+                Func* refuse = runtime_func("__ftl_native_refuse");
+                use(refuse);
+                return to->list().push_back(expr_stmt(call(refuse, {}, loc), loc));
+            }
             if (raw_fn && !wide) return returned(to, fp_raw_call(raw_fn, fn_, info.fty->base, loc));
             if (wide) {
                 if (raw_fn) to->list().push_back(fp_raw_test(raw_fn, fn_, info.fty->base, loc));

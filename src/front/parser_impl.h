@@ -3293,9 +3293,10 @@ class Parser {
     usize fp_cands_epoch_ = 0;
     UnorderedMap<Func*, i64> func_ids_;
     Vec<Func*> func_by_id_;
-    static constexpr i64 first_func_id = 16, native_func_base = native_function_base;
+    static constexpr i64 first_func_id = 16;
+    const i64 native_func_base = native_function_base();
     const bool native_ = native_linking();
-    bool native_finishing_ = false, native_edges_built_ = false;
+    bool native_finishing_ = false, native_edges_built_ = false, native_exported_ = false;
     Vec<Func*> native_uses_, native_entries_;
     Vec<Var*> native_imports_;
     UnorderedMap<const Func*, Var*> native_vars_;
@@ -3309,11 +3310,13 @@ class Parser {
     Var* native_var(Func* f);
     Expr* native_at(Expr* base, u32 off, Type* t, SrcLoc loc);
     Expr* native_move(Expr* buffer, Expr* object, Type* t, u32 off, bool to_buffer, SrcLoc loc);
+    static bool native_type(const Type* t);
     void native_check(const Type* t, SrcLoc loc);
     void native_call_body(Func* f, usize first, usize end, Type* ret, Expr* target, Vec<Stmt*>& out, SrcLoc loc);
     Func* native_entry(Func* f, i64 k);
     bool native_callable(const Func* f) const;
     bool build_native_glue();
+    void export_native_functions();
     Func* func_of_id(i64 id) const {
         u64 k = u64(id - (native_ ? native_func_base : first_func_id));
         if (native_) k = std::rotr(k, 3);

@@ -17,8 +17,8 @@ Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
   thread. `long double`, `_BitInt`, `__int128`, vectors, C++ classes that are not trivially copyable and, in variadic
   arguments, 16-byte-aligned structs are not supported there: a direct call is an error, a call through a function
   pointer ends the program (or, for variadic arguments, passes wrong values).
-- A C++ exception that leaves a callback calls `std::terminate`. A static initializer cannot use the address of a
-  function from a weakly linked library.
+- A C++ exception that leaves a callback calls `std::terminate`. In C, a static initializer cannot use the address of
+  a function from a weakly linked library.
 - The program and its dylibs have separate C libraries. Do not share a `FILE*`, a `pthread_t`, a `jmp_buf`, `errno`,
   or memory from `malloc` (free it on the side that allocated it).
 - The address of a dylib's function works for calls and callbacks, but differs from the one `dlsym` returns in the dylib.
@@ -27,7 +27,8 @@ Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
   `export_name`; it exports no variables, no function with an unsupported type, and ignores `visibility`. Unloading runs its
   `atexit` functions and static destructors, but keeps its `malloc` memory. Load a dylib once: with two identical
   copies open, function pointers of the first copy call the second.
-  `thread_local` destructors of threads that the dylib did not create do not run.
+  When a thread that the dylib did not create ends, the dylib's `thread_local` and thread key destructors do not run,
+  and up to about 45 KB stay allocated.
 - `dlopen` works in programs that link a dylib; in others it returns null.
 - Install: `curl -fsSL https://ftlc.sh | bash`; `ftlc upgrade` works too. `ftlc` is not notarized: if you downloaded
   it with a browser, `xattr -d com.apple.quarantine ftlc` (curl sets no quarantine attribute).

@@ -564,11 +564,20 @@ void __ftl_purge_note(long sz) {
   if (!__ftl_cycling && __ftl_purge_shift > 0) __ftl_purge_shift--;
   __ftl_purge_lists();
 }
+#if defined(__APPLE__)
+int __ftl_native_visits(void);
+#endif
 void __ftl_free_slow(char* c, long w) {
   long cls = w >> 48;
   long sz = __FTL_SIZE(w);
   if (cls == 255) {
     __ftl_mem_live -= sz;
+#if defined(__APPLE__)
+    if (__builtin_ftl_native() && __ftl_native_visits()) {
+      __builtin_syscall(__FTL_NR_munmap, (long)(c - 16), sz + 16);
+      return;
+    }
+#endif
     if (sz <= 67108864) {
       int k = __ftl_big_size(__ftl_big_cache[0]) <= __ftl_big_size(__ftl_big_cache[1]) ? 0 : 1;
       char* e = __ftl_big_cache[k];

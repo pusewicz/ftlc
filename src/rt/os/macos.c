@@ -848,12 +848,11 @@ __attribute__((noinline)) void __ftl_native_detach(long* b) {
   __ftl_spare_put_all_at_exit();
   for (int k = 0; k < 2; k++)
     if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
-  unsigned all = ~0u, old;
-  __darwin_pthread_sigmask(3, &all, &old);
+  unsigned all = ~0u;
+  __darwin_pthread_sigmask(3, &all, 0);
   __FTL_XCHG4(&t->tid, 0);
   __darwin_pthread_setspecific(__ftl_tls_key, 0);
   __ftl_attach_swap(map);
-  __darwin_pthread_sigmask(3, &old, 0);
 }
 __attribute__((noinline)) void __ftl_native_call(long* b, long fn) {
   long which = __darwin___getdirentries64(-1, b, (unsigned long)fn, b);
@@ -864,6 +863,10 @@ __attribute__((noinline)) long __ftl_native_enter(long which) {
   if (never == -1) __ftl_host_attach(), __ftl_host_attach_signal();
   return never + which;
 }
+long __ftl_native_bound(long at, long id) {
+  return __ftl_threaded && at ? id : 0;
+}
+int __ftl_native_visits(void) { return __ftl_native_leaving && __ftl_self_thread && !__ftl_self_thread->fn; }
 _Noreturn void __ftl_native_refuse(void) {
   __darwin_write(2, "ftlc: a call through a function pointer to or from a dynamic library has a type that is not supported\n", 102);
   __darwin__exit(134);
@@ -883,7 +886,7 @@ static void __ftl_native_init(void) {
     __ftl_native_leaving = (int*)__darwin_malloc(8);
     if (!__ftl_native_leaving) __darwin__exit(134);
     *__ftl_native_leaving = 0;
-    __darwin___cxa_atexit(__darwin_dlsym(-2, "os_unfair_lock_lock"), (long)__ftl_native_leaving, 0);
+    __darwin___cxa_atexit(__darwin_dlsym(__darwin_dlopen("/usr/lib/libSystem.B.dylib", 1), "os_unfair_lock_lock"), (long)__ftl_native_leaving, 0);
   }
   if (!__ftl_native_info[2]) return;
   unsigned long size = (unsigned long)__ftl_native_info[2], base = (unsigned long)__ftl_native_info[3];
@@ -935,7 +938,7 @@ void __ftl_native_term(void) {
 void __ftl_host_init(char* tcb, int argc, char** argv) {
   __ftl_argc = argc, __ftl_argv = argv;
   if (__builtin_ftl_native()
-      && __darwin_pthread_key_create(&__ftl_native_key, __ftl_native_info[4] ? (void*)__darwin_dlsym(-2, "free") : (void*)__ftl_native_info[7]))
+      && __darwin_pthread_key_create(&__ftl_native_key, __ftl_native_info[4] ? (void*)__darwin_dlsym(__darwin_dlopen("/usr/lib/libSystem.B.dylib", 1), "free") : (void*)__ftl_native_info[7]))
     __darwin__exit(134);
   if (__builtin_ftl_threads_used()) {
     if (__darwin_pthread_key_create(&__ftl_tls_key, 0) || __darwin_pthread_setspecific(__ftl_tls_key, tcb)) __darwin__exit(134);

@@ -2611,14 +2611,23 @@ void Executable::begin(IR::Module& m) {
     A64Asm& a = s_->entry.a;
     Function* exit_fn = find_function(m, "__ftl_exit");
     s_->tcb = add_tcb_global(m);
+    const bool dylib = target_os_macos && native_output();
+    if (dylib) {
+        for (u32 k = 0; k < 2; ++k) a.ins(ldstp(false, false, 3, k ? 21 : 19, k ? 22 : 20, SP, -16));
+        a.ins(ldstp(false, false, 3, FP, LR, SP, -16));
+        a.ins(mov_sp(FP, SP));
+        if (Function* term = find_function(m, "__ftl_native_term")) term->native_entry = true;
+    }
     if constexpr (target_os_macos) {
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, 19 + k, k));
     } else {
         mov_addr(a, s_->entry.data, T0, s_->tcb, false, false);
         a.ins(msr_tpidr(T0));
     }
-    a.ins(movz(1, FP, 0));
-    a.ins(movz(1, LR, 0));
+    if (!dylib) {
+        a.ins(movz(1, FP, 0));
+        a.ins(movz(1, LR, 0));
+    }
     if constexpr (!target_os_macos) {
         constexpr StringView gate = "__ftl_cpu_gate";
         for (Function* f : m.funcs)
@@ -2644,6 +2653,13 @@ void Executable::begin(IR::Module& m) {
         for (u32 k = 0; k < 2; ++k) a.ins(mov_reg(1, 1 + k, 19 + k));
         emit_call(s_->entry, find_function(m, String(target_start_hook).c_str()));
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, k, 19 + k));
+    }
+    if (dylib) {
+        emit_call(s_->entry, m.main);
+        a.ins(ldstp(true, false, 1, FP, LR, SP, 16));
+        for (u32 k = 2; k-- > 0;) a.ins(ldstp(true, false, 1, k ? 21 : 19, k ? 22 : 20, SP, 16));
+        a.ins(ret());
+        return;
     }
     emit_call(s_->entry, m.main);
     if (exit_fn) emit_call(s_->entry, exit_fn);

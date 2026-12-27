@@ -12,7 +12,7 @@ using namespace IR;
 
 namespace {
 
-constexpr u64 image_base = 0x100000000;
+constexpr u64 program_base = 0x100000000;
 constexpr u64 page = os_info.max_page;
 constexpr usize min_headers_size = 4096, fixed_commands_size = 2560;
 constexpr usize stub_size = 12, sign_page = 4096;
@@ -154,6 +154,8 @@ String signature(StringView file, StringView ident, u64 text_size, Vec<Array<u8,
 }
 
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
+    const NativeLibrary* dylib = native_output();
+    const u64 image_base = dylib ? 0 : program_base;
     Vec<u8> glob_live(m.globals.size(), 0), str_live(m.strings.size(), 0);
     Vec<i32> work;
     auto live = [&](bool is_string, i32 k) {
@@ -224,6 +226,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     if (libraries.size() > 253) fatal("too many dylibs: a Mach-O program can import from at most 253");
 
     usize commands_size = fixed_commands_size;
+    if (dylib) commands_size += 32 + dylib->install_name.size();
     for (const NativeLibrary& l : libraries) commands_size += 32 + l.install_name.size();
     for (const String& p : native_rpaths()) commands_size += 24 + p.size();
     usize headers_size = native_linking()
@@ -257,7 +260,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (fresh) ro.put(m.strings[i].c_str(), m.strings[i].size() + 1);
     }
     put_globals(ro, Text);
-    u64 thunk_size = round_page(8 * m.native_entries.size());
+    u64 thunk_size = m.native_entries.empty() ? 0 : round_page(8 * m.native_entries.size() + 8);
     if (thunk_size >= u64{1} << 20) fatal("too many function pointers for a program that links dynamic libraries");
     if (thunk_size) ro.data.resize(round_page(ro.end()) - ro.addr, 0);
     u64 thunks = ro.end();
@@ -265,10 +268,11 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         u32 w[2] = {0x58000011u | u32(thunk_size / 4) << 5, 0xD61F0220u};
         ro.put(w, sizeof w);
     }
+    if (thunk_size) ro.set(thunks + thunk_size - 8, native_content());
     Bytes con{round_page(ro.end())};
     con.data.resize(thunk_size, 0);
-    u64 got = con.end();
-    con.data.resize(thunk_size + slots.size() * 8, 0);
+    u64 got = con.end(), hooks = got + slots.size() * 8, hooks_size = dylib ? 8 : 0;
+    con.data.resize(thunk_size + slots.size() * 8 + hooks_size, 0);
     for (usize i = 0; i < m.globals.size(); ++i)
         if (m.globals[i].imported) glob_addr[i] = got + 8 * glob_slot[i];
     put_globals(con, Const);
@@ -314,6 +318,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     Vec<Bind> binds;
     auto pointer = [&](u64 at, u64 v) { (at < data.addr ? con : data).set(at, v), pointers.push_back(at); };
     pointer(tcb, tcb);
+    if (dylib) pointer(hooks, text_addr);
     for (usize k = 0; k < m.native_entries.size(); ++k)
         if (i32 g = m.native_imports[k]; g >= 0) binds.push_back({con.addr + 8 * k, glob_slot[g], 0});
         else if (const Function* f = m.native_entries[k]; f && f->text_pos >= 0) pointer(con.addr + 8 * k, text_addr + u64(f->text_pos));
@@ -332,9 +337,13 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             pointer(glob_addr[i] + r.offset, v);
             if (g.tls) pointer(glob_addr[i] + r.offset + 64 + tls_init, v);
         }
-        if (g.name == "__ftl_native_info" && g.size == 32) {
+        if (g.name == "__ftl_native_info" && g.size == 56) {
+            const Function* term = dylib ? find_function(m, "__ftl_native_term") : nullptr;
+            for (u64 k : {40, 48}) data.set(glob_addr[i] + k, 0);
+            if (term) pointer(glob_addr[i] + 40, text_addr + u64(term->text_pos)), pointer(glob_addr[i] + 48, image_base);
             pointer(glob_addr[i], thunks), pointer(glob_addr[i] + 8, con.addr);
-            data.set(glob_addr[i] + 16, thunk_size), data.set(glob_addr[i] + 24, native_function_base);
+            data.set(glob_addr[i] + 16, thunk_size), data.set(glob_addr[i] + 24, u64(native_function_base()));
+            data.set(glob_addr[i] + 32, native_content());
         }
         if (g.name == "__ftl_tls_info" && g.size == 40) {
             pointer(glob_addr[i], tls_image), pointer(glob_addr[i] + 16, tcb);
@@ -403,7 +412,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
 
     Vec<Segment> segs;
     auto off_of = [](u64 addr) { return addr - image_base; };
-    segs.push_back({.name = "__PAGEZERO", .vm_size = image_base});
+    if (!dylib) segs.push_back({.name = "__PAGEZERO", .vm_size = image_base});
     segs.push_back(
         {.name = "__TEXT",
          .addr = image_base,
@@ -419,7 +428,11 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     segs.push_back(
         {"__DATA_CONST", con.addr, data.addr - con.addr, off_of(con.addr), data.addr - con.addr, 3, 0x10, {}}
     );
-    segs.back().sections = {{"__const", con.addr, con.data.size(), off_of(con.addr), 3}};
+    if (dylib)
+        segs.back().sections = {{"__const", con.addr, hooks - con.addr, off_of(con.addr), 3},
+                                {"__mod_init_func", hooks, 8, off_of(hooks), 3, 9},
+                                {"__const", hooks + 8, con.end() - hooks - 8, off_of(hooks + 8), 3}};
+    else segs.back().sections = {{"__const", con.addr, con.data.size(), off_of(con.addr), 3}};
     segs.push_back(
         {"__DATA",
          data.addr,
@@ -466,7 +479,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         append_shown_name(shown, name);
         symbol(shown, 0x0e, section, 0, addr), ++n_local;
     };
-    enum : u8 { InText = 1, InTextConst = 3, InDataConst = 4, InData = 5, InBss = 6 };
+    enum : u8 { InText = 1, InTextConst = 3, InDataConst = 4 };
+    const u8 InData = dylib ? 7 : 5, InBss = InData + 1;
     if (img.debug || img.symbols || debug_env().syms)
         for (const Function* f : m.funcs)
             if (f->text_pos >= 0) local(f->name, InText, text_addr + u64(f->text_pos));
@@ -476,9 +490,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             if (!glob_live[i] || g.tls || g.imported || g.name.empty() || g.name[0] == '.') continue;
             local(
                 g.name,
-                g.zero                  ? InBss
-                    : place[i] == Text  ? InTextConst
-                    : place[i] == Const ? InDataConst
+                g.zero                  ? u8(InBss)
+                    : place[i] == Text  ? u8(InTextConst)
+                    : place[i] == Const ? u8(InDataConst)
                                         : InData,
                 glob_addr[i]
             );
@@ -487,6 +501,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     Vec<Pair<String, u64>> exported;
     for (const auto& [f, name] : m.host_exports)
         exported.push_back({"_" + name, text_off + u64(f->text_pos)});
+    for (const auto& [name, k] : m.native_exports)
+        if (const Function* f = m.native_entries[k]; f && f->text_pos >= 0)
+            exported.push_back({"_" + name, text_off + u64(f->text_pos)});
     sort(exported);
     String exports;
     if (!exported.empty()) put_export_node(exports, exported, 0);
@@ -513,9 +530,10 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         file += s;
         return u32(file.size() - s.size());
     };
-    String rebase = rebase_opcodes(pointers, segs), bind = bind_opcodes(slots, 2, got - con.addr);
+    const usize con_seg = dylib ? 1 : 2;
+    String rebase = rebase_opcodes(pointers, segs), bind = bind_opcodes(slots, con_seg, got - con.addr);
     for (const Bind& b : binds) {
-        usize seg = b.at < data.addr ? 2 : 3;
+        usize seg = b.at < data.addr ? con_seg : con_seg + 1;
         put_bind_symbol(bind, slots[b.import]);
         bind += '\x60', put_sleb(bind, b.addend);
         bind += char(0x70 | seg), put_uleb(bind, b.at - segs[seg].addr);
@@ -542,20 +560,22 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     );
     words({2, 24, sym_off, n_local + n_imports, str_off, u32(strings.size())});
     words({0xb, 80, 0, n_local, n_local, 0, n_local, n_imports, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
-    put_string_command(lc, 0xe, {}, "/usr/lib/dyld");
+    if (dylib)
+        put_string_command(lc, 0xd, {1, dylib->current_version, dylib->compatibility_version}, dylib->install_name);
+    else put_string_command(lc, 0xe, {}, "/usr/lib/dyld");
     usize uuid = 32 + lc.size() + 8;
     words({0x1b, 24, 0, 0, 0, 0});
     words({0x32, 24, 1, min_macos, sdk_macos, 0});
-    words({0x80000028, 24, u32(text_off), 0, 0, 0});
+    if (!dylib) words({0x80000028, 24, u32(text_off), 0, 0, 0});
     for (const NativeLibrary& l : libraries)
         put_string_command(
             lc, l.weak ? 0x80000018 : 0xc, {2, l.current_version, l.compatibility_version}, l.install_name
         );
     for (const String& p : native_rpaths()) put_string_command(lc, 0x8000001c, {}, p);
     words({0x1d, 16, u32(sign_off), u32(sign_size)});
-    u32 n_commands = u32(segs.size() + libraries.size() + native_rpaths().size()) + 8;
+    u32 n_commands = u32(segs.size() + libraries.size() + native_rpaths().size()) + (dylib ? 7 : 8);
     String head;
-    for (u32 v : {0xfeedfacfu, 0x0100000cu, 0u, 2u, n_commands, u32(lc.size()), 0x200085u, 0u})
+    for (u32 v : {0xfeedfacfu, 0x0100000cu, 0u, dylib ? 6u : 2u, n_commands, u32(lc.size()), dylib ? 0x100085u : 0x200085u, 0u})
         put_le(head, v);
     head += lc;
     if (head.size() > headers_size) fatal("internal: the Mach-O load commands take %zu bytes", head.size());

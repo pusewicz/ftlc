@@ -32,6 +32,10 @@ struct NativeState {
     UnorderedMap<String, NativeSymbol> symbols;
     Vec<String> rpaths;
     String sysroot;
+    NativeLibrary output;
+    bool dylib = false;
+    u64 content = 0;
+    long function_base = 0x5F0000000000;
 };
 NativeState& native_state() {
     static NativeState s;
@@ -603,7 +607,24 @@ void native_add_rpath(const String& path) {
     if (!contains(native_state().rpaths, path)) native_state().rpaths.push_back(path);
 }
 
-bool native_linking() { return !native_state().libraries.empty(); }
+void native_set_output(NativeLibrary library) {
+    native_state().output = std::move(library), native_state().dylib = true;
+}
+
+void native_place_functions(u64 content) {
+    constexpr long first = 0x500000000000, step = 1 << 21, places = 1 << 21;
+    NativeState& s = native_state();
+    s.content = fnv1a(s.output.install_name, content);
+    s.function_base = first + long((s.content ^ s.content >> 32) % places) * step;
+}
+
+u64 native_content() { return native_state().content; }
+
+bool native_linking() { return native_state().dylib || !native_state().libraries.empty(); }
+
+const NativeLibrary* native_output() { return native_state().dylib ? &native_state().output : nullptr; }
+
+long native_function_base() { return native_state().function_base; }
 
 const NativeSymbol* native_symbol(StringView name) {
     const auto& symbols = native_state().symbols;

@@ -266,9 +266,25 @@ Var* Parser::native_var(Func* f) {
     return at;
 }
 
+void Parser::export_native_functions() {
+    if (!native_output()) return;
+    for (const char* name : {"__ftl_native_term", "__ftl_native_exit"})
+        if (Func* f = runtime_func(name)) use(f), prog_.roots.push_back(f);
+    for (usize i = 0; i < prog_.funcs.size(); ++i) {
+        Func* f = prog_.funcs[i];
+        if (!f->body || f->runtime || f->cls || f->dispatcher || f->implicit || (f->attrs & FnAttr::Internal)) continue;
+        auto named = prog_.host_names.find(f);
+        u32 name = named != prog_.host_names.end() && named->second[2] ? named->second[2] - 1 : f->name;
+        if (name == f->name && cxx() && !f->extern_c && f->c_linkage != 1) continue;
+        if (named != prog_.host_names.end()) named->second[2] = 0;
+        prog_.native_exports.push_back({name, u32((func_id(f, visible_func_type(f)) - native_func_base) >> 3)});
+    }
+}
+
 bool Parser::build_native_glue() {
     if (!native_ || !native_finishing_) return false;
     bool changed = false;
+    if (!native_exported_) native_exported_ = true, export_native_functions();
     while (native_done_ < native_uses_.size()) {
         Func* f = native_uses_[native_done_++];
         while (f->link) f = f->link;

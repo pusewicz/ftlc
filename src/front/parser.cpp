@@ -139,6 +139,11 @@ Program Parser::run() {
     }
     for (Func* f : prog_.funcs)
         if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
+    if (native_output()) {
+        if (prog_.main) fatal(prog_.main->loc, "a dylib that defines 'main' is not supported by FTLC yet");
+        prog_.main = internal_func(interner().intern("main"), int_type, {});
+        prog_.main->body = block_of({return_of(int_lit(0, int_type), {})}, {});
+    }
     if (Func* m = prog_.main; m && (unit_langs_ ? m->c_linkage != 1 : cxx()) && !m->cls && !m->ns
         && m->ty->base->kind != TypeKind::Int)
         fatal(m->loc, "'main' must return 'int'");

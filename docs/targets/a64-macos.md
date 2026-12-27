@@ -2,7 +2,7 @@
 
 Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
 
-- Output: a signed Mach-O executable.
+- Output: a signed Mach-O executable or dylib.
 - Programs see FTLC's own C library; Linux-only calls (`epoll`, `inotify`, ...) are compile errors.
 - Apple's framework headers (AppKit, Foundation, `<dispatch/dispatch.h>`) do not compile.
 - `<objc/runtime.h>` and `<objc/message.h>` are FTLC's own: the runtime's C functions, no Objective-C syntax.
@@ -20,7 +20,9 @@ Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
 - The program and its dylibs have separate C libraries. Do not share a `FILE*`, a `pthread_t`, a `jmp_buf`, `errno`,
   or memory from `malloc` (free it on the side that allocated it).
 - The address of a dylib's function works for calls and callbacks, but differs from the one `dlsym` returns in the dylib.
-- FTLC cannot make a dylib.
+- `-shared` (or `-dynamiclib`) makes a dylib, for `dlopen` or for linking: `-install_name`, `-current_version` and
+  `-compatibility_version` work. It exports the functions with C linkage that are not `static`, and those with
+  `export_name`; it exports no variables. Unloading runs its `atexit` functions.
 - Install: `curl -fsSL https://ftlc.sh | bash`; `ftlc upgrade` works too. `ftlc` is not notarized: if you downloaded
   it with a browser, `xattr -d com.apple.quarantine ftlc` (curl sets no quarantine attribute).
 - `-g` writes the symbol table and the types, but no function or line information yet.

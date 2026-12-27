@@ -795,7 +795,7 @@ volatile long __ftl_tls_slot;
 unsigned long __ftl_tls_key;
 int __ftl_argc;
 char** __ftl_argv;
-long __ftl_native_info[4] = {1, 1, 1, 1};
+long __ftl_native_info[7] = {1, 1, 1, 1, 1, 1, 1};
 unsigned long __ftl_native_key;
 void __ftl_native_edges(long);
 __attribute__((noinline)) void __ftl_attach_self(struct __ftl_thread* t) {
@@ -833,21 +833,39 @@ __attribute__((noinline)) long __ftl_native_enter(long which) {
   if (never == -1) __ftl_host_attach(), __ftl_host_attach_signal();
   return never + which;
 }
-void __ftl_native_exit(int code) { __darwin_exit(code); }
 static void __ftl_native_init(void) {
   if (__darwin_pthread_key_create(&__ftl_native_key, (void*)__darwin_dlsym(-2, "free"))) __darwin__exit(134);
   __ftl_threaded = 1;
+  if (__ftl_native_info[5]) __darwin___cxa_atexit(__ftl_native_info[5], 0, __ftl_native_info[6]);
   if (!__ftl_native_info[2]) return;
+  unsigned long size = (unsigned long)__ftl_native_info[2], base = (unsigned long)__ftl_native_info[3];
   for (int i = 0; i < 2; i++) {
-    unsigned long at = (unsigned long)(__ftl_native_info[3] + i * __ftl_native_info[2]), to = at;
-    int now, most;
-    if (__darwin_mach_vm_remap(__darwin_task_self_trap(), &at, (unsigned long)__ftl_native_info[2], 0, 0, __darwin_task_self_trap(),
-                               (unsigned long)__ftl_native_info[i], 0, &now, &most, 1) || at != to) {
+    unsigned long at = base + i * size, to = at;
+    int now, most, e = __darwin_mach_vm_remap(__darwin_task_self_trap(), &at, size, 0, 0, __darwin_task_self_trap(),
+                                              (unsigned long)__ftl_native_info[i], 0, &now, &most, 1);
+    if (e && __ftl_native_info[4] && *(long*)(base + size - 8) == __ftl_native_info[4])
+      e = __darwin_mach_vm_remap(__darwin_task_self_trap(), &at, size, 0, 0x4000, __darwin_task_self_trap(),
+                                 (unsigned long)__ftl_native_info[i], 0, &now, &most, 1);
+    if (e || at != to) {
       __darwin_write(2, "ftlc: cannot map the function pointers\n", 39);
       __darwin__exit(134);
     }
   }
   if (__ftl_native_info[2] == 1) __ftl_native_enter(0);
+}
+void __ftl_native_exit(int code) { __darwin_exit(code); }
+void __ftl_native_term(void) {
+  if (__ftl_statics_hook) {
+    __ftl_statics_hook();
+    __ftl_statics_hook = 0;
+  }
+  if (__ftl_atexit_hook) __ftl_atexit_hook();
+  if (__ftl_fflush_hook) __ftl_fflush_hook();
+  __ftl_flush();
+  unsigned long size = (unsigned long)__ftl_native_info[2], base = (unsigned long)__ftl_native_info[3];
+  if (size && !memcmp((void*)(base + size), (void*)__ftl_native_info[1], size)) __darwin_mach_vm_deallocate(__darwin_task_self_trap(), base, 2 * size);
+  __darwin_pthread_key_delete(__ftl_native_key);
+  __darwin_pthread_key_delete(__ftl_tls_key);
 }
 void __ftl_host_init(char* tcb, int argc, char** argv) {
   __ftl_argc = argc, __ftl_argv = argv;

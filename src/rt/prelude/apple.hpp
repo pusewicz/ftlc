@@ -123,3 +123,142 @@ int kevent(int kq, const struct kevent* in, int n, struct kevent* out, int room,
   return __ftl_mac_kevent(kq, in, n, out, room, wait);
 }
 #endif
+//@section-cr objc/objc.h objc/runtime.h objc/message.h
+#if defined(__APPLE__)
+typedef struct objc_class* Class;
+struct objc_object { Class isa; };
+typedef struct objc_object* id;
+typedef struct objc_object Protocol;
+typedef struct objc_selector* SEL;
+typedef void (*IMP)(void);
+typedef _Bool BOOL;
+typedef struct objc_method* Method;
+typedef struct objc_ivar* Ivar;
+typedef struct objc_category* Category;
+typedef struct objc_property* objc_property_t;
+struct objc_method_description { SEL name; char* types; };
+typedef struct { const char* name; const char* value; } objc_property_attribute_t;
+struct objc_super { id receiver; Class super_class; };
+typedef unsigned long objc_AssociationPolicy;
+enum {
+  OBJC_ASSOCIATION_ASSIGN = 0, OBJC_ASSOCIATION_RETAIN_NONATOMIC = 1, OBJC_ASSOCIATION_COPY_NONATOMIC = 3,
+  OBJC_ASSOCIATION_RETAIN = 01401, OBJC_ASSOCIATION_COPY = 01403
+};
+void objc_msgSend(void);
+void objc_msgSendSuper(void);
+void method_invoke(void);
+void _objc_msgForward(void);
+const char* sel_getName(SEL sel);
+SEL sel_registerName(const char* str);
+SEL sel_getUid(const char* str);
+BOOL sel_isMapped(SEL sel);
+BOOL sel_isEqual(SEL lhs, SEL rhs);
+const char* object_getClassName(id obj);
+void* object_getIndexedIvars(id obj);
+id object_copy(id obj, unsigned long size);
+id object_dispose(id obj);
+Class object_getClass(id obj);
+Class object_setClass(id obj, Class cls);
+BOOL object_isClass(id obj);
+id object_getIvar(id obj, Ivar ivar);
+void object_setIvar(id obj, Ivar ivar, id value);
+void object_setIvarWithStrongDefault(id obj, Ivar ivar, id value);
+Ivar object_setInstanceVariable(id obj, const char* name, void* value);
+Ivar object_setInstanceVariableWithStrongDefault(id obj, const char* name, void* value);
+Ivar object_getInstanceVariable(id obj, const char* name, void** outValue);
+Class objc_getClass(const char* name);
+Class objc_getMetaClass(const char* name);
+Class objc_lookUpClass(const char* name);
+Class objc_getRequiredClass(const char* name);
+int objc_getClassList(Class* buffer, int bufferCount);
+Class* objc_copyClassList(unsigned* outCount);
+const char* class_getName(Class cls);
+BOOL class_isMetaClass(Class cls);
+Class class_getSuperclass(Class cls);
+int class_getVersion(Class cls);
+void class_setVersion(Class cls, int version);
+unsigned long class_getInstanceSize(Class cls);
+Ivar class_getInstanceVariable(Class cls, const char* name);
+Ivar class_getClassVariable(Class cls, const char* name);
+Ivar* class_copyIvarList(Class cls, unsigned* outCount);
+Method class_getInstanceMethod(Class cls, SEL name);
+Method class_getClassMethod(Class cls, SEL name);
+IMP class_getMethodImplementation(Class cls, SEL name);
+BOOL class_respondsToSelector(Class cls, SEL sel);
+Method* class_copyMethodList(Class cls, unsigned* outCount);
+BOOL class_conformsToProtocol(Class cls, Protocol* protocol);
+Protocol** class_copyProtocolList(Class cls, unsigned* outCount);
+objc_property_t class_getProperty(Class cls, const char* name);
+objc_property_t* class_copyPropertyList(Class cls, unsigned* outCount);
+const unsigned char* class_getIvarLayout(Class cls);
+const unsigned char* class_getWeakIvarLayout(Class cls);
+BOOL class_addMethod(Class cls, SEL name, IMP imp, const char* types);
+IMP class_replaceMethod(Class cls, SEL name, IMP imp, const char* types);
+BOOL class_addIvar(Class cls, const char* name, unsigned long size, unsigned char alignment, const char* types);
+BOOL class_addProtocol(Class cls, Protocol* protocol);
+BOOL class_addProperty(Class cls, const char* name, const objc_property_attribute_t* attributes, unsigned attributeCount);
+void class_replaceProperty(Class cls, const char* name, const objc_property_attribute_t* attributes,
+                           unsigned attributeCount);
+void class_setIvarLayout(Class cls, const unsigned char* layout);
+void class_setWeakIvarLayout(Class cls, const unsigned char* layout);
+const char* class_getImageName(Class cls);
+id class_createInstance(Class cls, unsigned long extraBytes);
+id objc_constructInstance(Class cls, void* bytes);
+void* objc_destructInstance(id obj);
+Class objc_allocateClassPair(Class superclass, const char* name, unsigned long extraBytes);
+void objc_registerClassPair(Class cls);
+Class objc_duplicateClass(Class original, const char* name, unsigned long extraBytes);
+void objc_disposeClassPair(Class cls);
+SEL method_getName(Method m);
+IMP method_getImplementation(Method m);
+const char* method_getTypeEncoding(Method m);
+unsigned method_getNumberOfArguments(Method m);
+char* method_copyReturnType(Method m);
+char* method_copyArgumentType(Method m, unsigned index);
+void method_getReturnType(Method m, char* dst, unsigned long dst_len);
+void method_getArgumentType(Method m, unsigned index, char* dst, unsigned long dst_len);
+struct objc_method_description* method_getDescription(Method m);
+IMP method_setImplementation(Method m, IMP imp);
+void method_exchangeImplementations(Method m1, Method m2);
+const char* ivar_getName(Ivar v);
+const char* ivar_getTypeEncoding(Ivar v);
+long ivar_getOffset(Ivar v);
+const char* property_getName(objc_property_t property);
+const char* property_getAttributes(objc_property_t property);
+objc_property_attribute_t* property_copyAttributeList(objc_property_t property, unsigned* outCount);
+char* property_copyAttributeValue(objc_property_t property, const char* attributeName);
+Protocol* objc_getProtocol(const char* name);
+Protocol** objc_copyProtocolList(unsigned* outCount);
+BOOL protocol_conformsToProtocol(Protocol* proto, Protocol* other);
+BOOL protocol_isEqual(Protocol* proto, Protocol* other);
+const char* protocol_getName(Protocol* proto);
+struct objc_method_description protocol_getMethodDescription(Protocol* proto, SEL aSel, BOOL isRequiredMethod,
+                                                             BOOL isInstanceMethod);
+struct objc_method_description* protocol_copyMethodDescriptionList(Protocol* proto, BOOL isRequiredMethod,
+                                                                   BOOL isInstanceMethod, unsigned* outCount);
+objc_property_t protocol_getProperty(Protocol* proto, const char* name, BOOL isRequiredProperty, BOOL isInstanceProperty);
+objc_property_t* protocol_copyPropertyList(Protocol* proto, unsigned* outCount);
+objc_property_t* protocol_copyPropertyList2(Protocol* proto, unsigned* outCount, BOOL isRequiredProperty,
+                                            BOOL isInstanceProperty);
+Protocol** protocol_copyProtocolList(Protocol* proto, unsigned* outCount);
+Protocol* objc_allocateProtocol(const char* name);
+void objc_registerProtocol(Protocol* proto);
+void protocol_addMethodDescription(Protocol* proto, SEL name, const char* types, BOOL isRequiredMethod,
+                                   BOOL isInstanceMethod);
+void protocol_addProtocol(Protocol* proto, Protocol* addition);
+void protocol_addProperty(Protocol* proto, const char* name, const objc_property_attribute_t* attributes,
+                          unsigned attributeCount, BOOL isRequiredProperty, BOOL isInstanceProperty);
+const char** objc_copyImageNames(unsigned* outCount);
+const char** objc_copyClassNamesForImage(const char* image, unsigned* outCount);
+void objc_enumerationMutation(id obj);
+void objc_setEnumerationMutationHandler(void (*handler)(id));
+void objc_setForwardHandler(void* fwd, void* fwd_stret);
+IMP imp_implementationWithBlock(id block);
+id imp_getBlock(IMP anImp);
+BOOL imp_removeBlock(IMP anImp);
+id objc_loadWeak(id* location);
+id objc_storeWeak(id* location, id obj);
+void objc_setAssociatedObject(id object, const void* key, id value, objc_AssociationPolicy policy);
+id objc_getAssociatedObject(id object, const void* key);
+void objc_removeAssociatedObjects(id object);
+#endif

@@ -27,6 +27,7 @@ Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
   `export_name`; it exports no variables, no function with an unsupported type, and ignores `visibility`. Unloading runs its
   `atexit` functions and static destructors, but keeps its `malloc` memory. Load a dylib once: with two identical
   copies open, function pointers of the first copy call the second.
+  `thread_local` destructors of threads that the dylib did not create do not run.
 - `dlopen` works in programs that link a dylib; in others it returns null.
 - Install: `curl -fsSL https://ftlc.sh | bash`; `ftlc upgrade` works too. `ftlc` is not notarized: if you downloaded
   it with a browser, `xattr -d com.apple.quarantine ftlc` (curl sets no quarantine attribute).

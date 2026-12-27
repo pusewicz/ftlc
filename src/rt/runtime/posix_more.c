@@ -928,7 +928,7 @@ char* __darwin_dlerror(void);
 #define __FTL_DL(...)
 #endif
 void* dlopen(const char* file, int mode) {
-  __FTL_DL((void*)__darwin_dlopen(file, (mode & 3) | (mode & 4 ? 0x10 : 0) | (mode & 256 ? 8 : 0) | (mode & 4096 ? 0x80 : 0)));
+  __FTL_DL((void*)__darwin_dlopen(file, (mode & 3) | (mode & 4 ? 0x10 : 0) | (mode & 256 ? 8 : 0) | (mode & 512 ? 4 : 0) | (mode & 4096 ? 0x80 : 0)));
   return __ftl_dl_failed = 1, (void*)0;
 }
 void* dlsym(void* handle, const char* name) {

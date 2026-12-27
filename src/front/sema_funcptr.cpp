@@ -137,7 +137,7 @@ Expr* Parser::func_address(Func* f, SrcLoc loc) {
             fatal(loc, "'{}' is in a dynamic library and declared without a prototype: declare its parameters",
                   interner().name(f->name));
         } else if (s && s->weak) {
-            if (static_init_)
+            if (!fn_ || static_init_)
                 fatal(loc, "the address of '{}', from a weakly linked library, in a static initializer is not supported "
                            "by FTLC yet: assign it at run time", interner().name(f->name));
             Expr* present = bin(ExprKind::Ne, int_type, cast(addr_of(var_ref(native_var(f), loc)), long_type), int_lit(0, long_type, loc));

@@ -6810,7 +6810,7 @@ Stmt* Parser::function_block(u32 fn_depth) {
         for (auto [l, at] : body_label_uses_)
             if (known.insert(l).second) {
                 StringView n = interner().name(l);
-                error(at, "label '{}' used but not defined", n);
+                error(at, "label '{}' used but not defined{}", n, fn_->deferred ? " in the deferred statement" : "");
             }
         if (diag_error_events() != diag_errs) fn_->body_errors = true;
         finish_function_warnings(fn_, b, diag_body_start, diag_errs);
@@ -7591,7 +7591,8 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
                 g->const_init = true;
                 g->const_value = c->ival;
             } else if (!cxx() && ds.is_constexpr
-                       && (is_i128(ty) || ty->bitw > 64 || is_sf(ty) || is_cplx(ty) || ty->is_struct())
+                       && (is_i128(ty) || ty->bitw > 64 || is_sf(ty) || is_cplx(ty) || ty->is_struct()
+                           || ty->kind == TypeKind::Array)
                        && c->kind == ExprKind::InitList) {
                 g->const_agg = true;
             }

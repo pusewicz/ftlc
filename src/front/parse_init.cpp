@@ -741,6 +741,13 @@ static void copy_image(Var* g, u32 off, const Var* src, usize size, u32 from = 0
         }
 }
 
+static bool casts_pointer(const Expr* e) {
+    while (e->kind == ExprKind::Add || e->kind == ExprKind::Sub || e->kind == ExprKind::Deref
+           || e->kind == ExprKind::AddrOf || e->kind == ExprKind::Member)
+        e = e->a;
+    return e->kind == ExprKind::Cast;
+}
+
 void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
     if (SfBits b; is_sf(ty) && e->kind != ExprKind::InitList && sf_const_bits(e, &b)) {
         Override fn(fn_, nullptr);
@@ -790,12 +797,15 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
         return;
     }
     if (ty->is_aggregate()) {
-        u32 from = 0;
+        i64 from = 0;
         const Expr* s = e;
-        for (; !cxx() && s->kind == ExprKind::Member && !s->bit_width; s = s->a) from += u32(s->ival);
-        if (s->kind == ExprKind::Var && s->var != g && s->var->global && s->var->const_agg
-            && s->var->data.size() >= from + ty->size && same_type(e->ty, ty)) {
-            copy_image(g, off, s->var, ty->size, from);
+        for (; !cxx() && s->kind == ExprKind::Member && !s->bit_width; s = s->a) from += s->ival;
+        const Var* v = s->kind == ExprKind::Var ? s->var : nullptr;
+        if (!cxx() && s->kind == ExprKind::Deref && !casts_pointer(s->a))
+            if (ConstVal c = const_value(s->a); c.kind == ConstVal::Sym) v = c.var, from += c.i;
+        if (v && v != g && v->global && v->const_agg && from >= 0 && i64(v->data.size()) >= from + i64(ty->size)
+            && same_type(e->ty, ty)) {
+            copy_image(g, off, v, ty->size, u32(from));
             return;
         }
     }

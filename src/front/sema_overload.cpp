@@ -68,7 +68,7 @@ const String& Parser::assert_func_name() {
 
 String Parser::func_name() const {
     if (!fn_) return String();
-    String n(interner().name(fn_->name));
+    String n(interner().name(defer_home(fn_)->name));
     if (n.starts_with("__ftl_")) return String();
     n = String(last_name(n));
     if (usize p = n.find('<'); p != String::npos && !n.starts_with("operator")) n = n.substr(0, p);

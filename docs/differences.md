@@ -29,6 +29,8 @@ does not support gives one error (the few noted below throw at run time instead)
 - C89 forms (implicit `int`, undeclared functions) are errors with every `-std`; GCC 14 accepts them with
   `-std=gnu89`.
 - Modules: only `import std;` and `import std.compat;`.
+- `defer` (ISO/IEC TS 25755) works in C, with every `-std`: `_Defer`, or `defer` from `<stddefer.h>`; no option is
+  needed. In a deferred statement `__builtin_frame_address` is that statement's own frame.
 - No decimal floats, nested functions, `.intel_syntax` or `ms_abi`.
 - No `ifunc`, `target` multiversioning, `weakref` or `#pragma weak`.
 - `_BitInt` is at most 128 bits.

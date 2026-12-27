@@ -2842,6 +2842,9 @@ void Parser::goto_destroys(GotoSite& g, const Vec<LiveObj>& at_label, const Vec<
         if (!(big ? g_set.contains(*lv) : contains(g_tail, *lv)) && bypass_ill_formed(*lv, false)
             && !contains(g.vars, *lv))
             crosses(*lv);
+    for (const LiveObj& l : std::span(at_label).subspan(live_shared))
+        if (is_deferred(l) && none_of(g.live, [&](const LiveObj& o) { return o.v == l.v; }))
+            fatal(g.block->loc, "jump to label '{}' crosses a 'defer' statement", interner().name(g.label));
     for (const LiveObj& l : at_label)
         if (l.cleanup && vla_types_.contains(l.v)
             && none_of(g.live, [&](const LiveObj& o) { return o.v == l.v; })) {
@@ -3231,8 +3234,11 @@ Stmt* Parser::jump_stmt(StmtKind kind, SrcLoc loc) {
     Stmt* s = mk_stmt(kind, loc);
     Vec<u32>& depths = kind == StmtKind::Break ? break_depth_ : cont_depth_;
     if (depths.empty() && !in_runtime())
-        error(loc, kind == StmtKind::Break ? "break statement not within loop or switch"
-                                            : "continue statement not within a loop");
+        error(loc, fn_ && fn_->deferred
+                       ? kind == StmtKind::Break ? "break statement cannot leave a deferred statement"
+                                                 : "continue statement cannot leave a deferred statement"
+                       : kind == StmtKind::Break ? "break statement not within loop or switch"
+                                                 : "continue statement not within a loop");
     if (depths.empty() || live_.empty()) return s;
     Stmt* b = mk_stmt(StmtKind::Block, loc);
     emit_destroys(depths.back(), false, b->list());
@@ -3254,6 +3260,8 @@ Parser::MoveSource Parser::move_source(Expr* e) {
 }
 
 Stmt* Parser::return_stmt(SrcLoc loc) {
+    if (fn_ && fn_->deferred) [[unlikely]]
+        fatal(loc, "return statement in a deferred statement");
     bool saved_ref = ref_return_ctx_;
     ref_return_ctx_ = cxx() && fn_ && fn_->ty->base && (fn_->ty->base->kind == TypeKind::Ref || (fn_->ty->base == decltype_auto_ret_ && !in_runtime()));
     Override sv_ret(ret_at_, pos_);
@@ -3990,6 +3998,9 @@ Stmt* Parser::statement_inner() {
                 for (Var* v : scope_vars(switch_depth_.back() + 1))
                     if (StringView n = interner().name(v->name); bypass_ill_formed(v, true))
                         fatal(lloc, "jump to case label crosses initialization of '{}'", n);
+                for (usize k = live_.size(); k-- > 0 && live_[k].depth > switch_depth_.back();)
+                    if (is_deferred(live_[k])) [[unlikely]]
+                        fatal(lloc, "jump to case label crosses a 'defer' statement");
                 if (!vla_types_.empty()) [[unlikely]]
                     for (const LiveObj& l : live_)
                         if (l.cleanup && l.depth > switch_depth_.back() && vla_types_.contains(l.v)) {
@@ -4041,7 +4052,7 @@ Stmt* Parser::statement_inner() {
                     Vec<Var*> vars = scope_vars();
                     u32 l = u32(s->label);
                     UnorderedMap<u32, Vec<LiveObj>>& labels = label_live_[fn_];
-                    if (!in_runtime() && labels.contains(l)) [[unlikely]] {
+                    if (!in_runtime() && (labels.contains(l) || defer_label_used(l))) [[unlikely]] {
                         StringView n = interner().name(l);
                         fatal(loc, "duplicate label '{}'", n);
                     }
@@ -4073,6 +4084,7 @@ Stmt* Parser::statement_inner() {
         static_assertion();
         return mk_stmt(StmtKind::Empty, loc);
     }
+    if (stmt_word && is_ident(S__Defer) && !cxx()) return defer_stmt(loc);
     if (stmt_word && is_ident(S_contract_assert) && contracts()) {
         if (peek(1).kind != Tok::LParen) fatal(peek(1).loc(), "expected '(' after 'contract_assert'");
         Stmt* s = contract_check(ContractKind::Assert, pos_);
@@ -4895,7 +4907,7 @@ Stmt* Parser::cond_body() {
 Stmt* Parser::body_block() {
     u32 save = cond_body_depth_, save_decl = cond_decl_depth_;
     cond_body_depth_ = depth() + 1, cond_decl_depth_ = depth();
-    Stmt* b = block();
+    Stmt* b = fn_ && fn_->deferred ? deferred_block() : block();
     cond_body_depth_ = save, cond_decl_depth_ = save_decl;
     return b;
 }

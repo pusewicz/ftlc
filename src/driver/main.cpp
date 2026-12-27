@@ -805,7 +805,7 @@ constexpr AcceptedOption accepted_f_options[] = {
     {"-fcontracts-client-check=none"}, {"-fcontracts-definition-check=on"}, {"-f[no-]contract-checks-outlined"},
     {"-f[no-]contract-disable-optimized-checks"}, {"-f[no-]contracts-conservative-ipa"},
     {"-fstrong-eval-order"}, {"-fstrong-eval-order=all"}, {"-fsigned-bitfields"}, {"-fuse-cxa-atexit"},
-    {"-fsized-deallocation"}, {"-faligned-new"}, {"-fextended-identifiers"},
+    {"-fsized-deallocation"}, {"-faligned-new"}, {"-fextended-identifiers"}, {"-fdefer-ts"},
     {"-f[no-]diagnostics-*"}, {"-f[no-]color-diagnostics"}, {"-fmessage-length=*"}, {"-fdebug-prefix-map=*"},
     {"-fprofile-prefix-map=*"}, {"-fcanon-prefix-map"}, {"-f[no-]working-directory"}, {"-ftrack-macro-expansion*"},
     {"-f[no-]canonical-system-headers"}, {"-fno-ident"}, {"-f[no-]verbose-asm"}, {"-frecord-gcc-switches"},

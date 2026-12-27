@@ -292,7 +292,7 @@ static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZE
 static bool known_system_header(StringView name) {
     static constexpr StringView hdrs[] = {"assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h",
         "inttypes.h", "iso646.h", "limits.h", "locale.h", "math.h", "setjmp.h", "signal.h", "stdalign.h", "stdarg.h",
-        "stdatomic.h", "stdbit.h", "stdbool.h", "stdckdint.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h",
+        "stdatomic.h", "stdbit.h", "stdbool.h", "stdckdint.h", "stddef.h", "stddefer.h", "stdint.h", "stdio.h", "stdlib.h",
         "stdnoreturn.h", "string.h", "tgmath.h", "threads.h", "time.h", "uchar.h", "wchar.h", "wctype.h", "unistd.h",
         "strings.h", "alloca.h", "fcntl.h", "dirent.h", "pthread.h", "sched.h", "semaphore.h", "spawn.h", "poll.h",
         "termios.h", "dlfcn.h", "malloc.h", "memory.h", "endian.h", "byteswap.h", "getopt.h", "libgen.h", "fnmatch.h",
@@ -1300,7 +1300,7 @@ struct Preprocessor {
                 "__restrict", "__restrict__", "restrict", "_Noreturn", "__inline", "__inline__", "__asm__", "__STDC__",
                 "__const", "__const__", "__signed", "__signed__", "__volatile", "__volatile__", "__complex", "__real",
                 "__imag",
-                "__STDC_VERSION__", "__STDC_HOSTED__", "__cplusplus", "__FILE__", "__BASE_FILE__", "__COUNTER__",
+                "__STDC_VERSION__", "__STDC_HOSTED__", "__STDC_DEFER_TS25755__", "__cplusplus", "__FILE__", "__BASE_FILE__", "__COUNTER__",
                 "__DATE__", "__TIME__", arch_int_macro, os_int_macro, "INT8_C", "INT16_C", "INT32_C", "INT64_C",
                 "INTMAX_C", "UINT8_C", "UINT16_C", "UINT32_C", "UINT64_C", "UINTMAX_C", "__FTL_STRICT_STD",
                 "FLT_EVAL_METHOD",
@@ -1570,6 +1570,7 @@ struct Preprocessor {
             int_macro("__GNUC_STDC_INLINE__", 1);
             int_macro("__STDC__", 1);
             int_macro("__STDC_VERSION__", 202311, true);
+            int_macro("__STDC_DEFER_TS25755__", 1);
         }
         text_macros("__inline inline\n__inline__ inline\n__const const\n__const__ const\n__signed signed\n"
                     "__signed__ signed\n__volatile volatile\n__volatile__ volatile\n__complex __complex__\n"
@@ -1621,6 +1622,8 @@ struct Preprocessor {
             if (included("stdckdint.h")) int_macro("__STDC_VERSION_STDCKDINT_H__", 202311);
             if (included("stdbit.h")) int_macro("__STDC_VERSION_STDBIT_H__", 202311);
             if (included("stdnoreturn.h")) text_macros("noreturn _Noreturn\n");
+            if (!lex_options.cxx && included("stddefer.h"))
+                text_macros("defer _Defer\n"), int_macro("__STDC_VERSION_STDDEFER_H__", 202602, true);
             if (c_before_c23 && included("stdalign.h"))
                 text_macros("alignas _Alignas\nalignof _Alignof\n__alignas_is_defined 1\n__alignof_is_defined 1\n");
             if (c_before_c23 && included("threads.h")) text_macros("thread_local _Thread_local\n");

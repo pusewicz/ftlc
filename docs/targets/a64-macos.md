@@ -28,7 +28,7 @@ Experimental: macOS 11 or later on Apple silicon (no Intel Macs, no iOS).
   `atexit` functions and static destructors, but keeps its `malloc` memory. Load a dylib once: with two identical
   copies open, function pointers of the first copy call the second.
   When a thread that the dylib did not create ends, the dylib's `thread_local` and thread key destructors do not run,
-  and up to about 45 KB stay allocated.
+  and the memory that its heap keeps for that thread is reused when the next such thread enters.
 - `dlopen` works in programs that link a dylib; in others it returns null.
 - Install: `curl -fsSL https://ftlc.sh | bash`; `ftlc upgrade` works too. `ftlc` is not notarized: if you downloaded
   it with a browser, `xattr -d com.apple.quarantine ftlc` (curl sets no quarantine attribute).

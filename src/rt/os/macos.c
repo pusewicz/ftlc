@@ -815,27 +815,51 @@ static char* __ftl_attach_swap(char* put) {
   __FTL_XCHG4(&__ftl_attach_mu, 0);
   return got;
 }
-static void __ftl_attach(int in_signal) {
+struct __ftl_visit { int gone; char *next, *tcb; };
+static struct __ftl_visit* __ftl_visits;
+static struct __ftl_visit* __ftl_visit_swap(struct __ftl_visit* add) {
+  while (__FTL_CAS4(&__ftl_attach_mu, 0, 1) != 0) __darwin_sched_yield();
+  struct __ftl_visit* v = add ? add : __ftl_visits;
+  if (add) add->next = (char*)__ftl_visits, __ftl_visits = add;
+  else while (v && !__FTL_LOAD4(&v->gone)) v = (struct __ftl_visit*)v->next;
+  if (v) __FTL_XCHG4(&v->gone, 0);
+  __FTL_XCHG4(&__ftl_attach_mu, 0);
+  return v;
+}
+static void __ftl_heap_leave(void) {
+  __ftl_free_later(0);
+  __ftl_owner_exit();
+  __ftl_spare_put_all_at_exit();
+  for (int k = 0; k < 2; k++)
+    if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
+}
+__attribute__((noinline)) void __ftl_visit_reap(void) { __ftl_heap_leave(); }
+__attribute__((noinline)) void __ftl_host_attach(void) {
   unsigned all = ~0u, old;
   __darwin_pthread_sigmask(3, &all, &old);
   if (!__darwin_pthread_getspecific(__ftl_tls_key)) {
-    long align = __ftl_tls_info[3], tls = __ftl_tls_info[1], init = __ftl_tls_info[4];
-    long size = tls + (long)sizeof(struct __ftl_thread) + 64 + 2 * align;
-    int heap = __ftl_native_leaving && !in_signal;
-    char* map = heap ? (char*)__darwin_malloc((unsigned long)size) : __ftl_native_leaving ? 0 : __ftl_attach_swap(0);
-    if (map) memset(map, 0, (unsigned long)size);
-    else if (heap || (map = (char*)__darwin_mmap(0, (unsigned long)size, 3, 0x1002, -1, 0)) == (char*)-1L) __darwin__exit(134);
-    char* tcb = (char*)(((long)map + tls + align) & -align);
+    long align = __ftl_tls_info[3], tls = __ftl_tls_info[1], init = __ftl_tls_info[4], head = sizeof(struct __ftl_visit);
+    long size = head + tls + (long)sizeof(struct __ftl_thread) + 64 + 2 * align;
+    int visits = __ftl_native_leaving != 0;
+    struct __ftl_visit* seen = visits ? __ftl_visit_swap(0) : 0;
+    char* map = visits ? (char*)seen : __ftl_attach_swap(0);
+    if (seen) {
+      __darwin_pthread_setspecific(__ftl_tls_key, seen->tcb);
+      __ftl_visit_reap();
+    }
+    if (map) memset(map + head, 0, (unsigned long)(size - head));
+    else if ((map = (char*)__darwin_mmap(0, (unsigned long)size, 3, 0x1002, -1, 0)) == (char*)-1L) __darwin__exit(134);
+    char* tcb = (char*)(((long)map + head + tls + align) & -align);
     *(char**)tcb = tcb;
     if (init) memcpy(tcb - init, (char*)__ftl_tls_info[0] + tls - init, (unsigned long)init);
     __darwin_pthread_setspecific(__ftl_tls_key, tcb);
     __ftl_attach_self((struct __ftl_thread*)(tcb + 64), map);
-    if (heap || !__ftl_native_leaving) __darwin_pthread_setspecific(__ftl_native_key, map);
+    ((struct __ftl_visit*)map)->tcb = tcb;
+    if (visits && !seen) __ftl_visit_swap((struct __ftl_visit*)map);
+    __darwin_pthread_setspecific(__ftl_native_key, map);
   }
   __darwin_pthread_sigmask(3, &old, 0);
 }
-__attribute__((noinline)) void __ftl_host_attach(void) { __ftl_attach(0); }
-__attribute__((noinline)) void __ftl_host_attach_signal(void) { __ftl_attach(1); }
 __attribute__((noinline)) void __ftl_native_detach(long* b) {
   struct __ftl_thread* t = __ftl_self_thread;
   char* map = (char*)b[0];
@@ -843,11 +867,7 @@ __attribute__((noinline)) void __ftl_native_detach(long* b) {
   __ftl_tls_fini();
   __ftl_tls_dtors();
   if (__ftl_exit_notes_run) __ftl_exit_notes_run();
-  __ftl_free_later(0);
-  __ftl_owner_exit();
-  __ftl_spare_put_all_at_exit();
-  for (int k = 0; k < 2; k++)
-    if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
+  __ftl_heap_leave();
   unsigned all = ~0u;
   __darwin_pthread_sigmask(3, &all, 0);
   __FTL_XCHG4(&t->tid, 0);
@@ -860,13 +880,12 @@ __attribute__((noinline)) void __ftl_native_call(long* b, long fn) {
 }
 __attribute__((noinline)) long __ftl_native_enter(long which) {
   long never = __darwin_getpid();
-  if (never == -1) __ftl_host_attach(), __ftl_host_attach_signal();
+  if (never == -1) __ftl_host_attach();
   return never + which;
 }
 long __ftl_native_bound(long at, long id) {
   return __ftl_threaded && at ? id : 0;
 }
-int __ftl_native_visits(void) { return __ftl_native_leaving && __ftl_self_thread && !__ftl_self_thread->fn; }
 _Noreturn void __ftl_native_refuse(void) {
   __darwin_write(2, "ftlc: a call through a function pointer to or from a dynamic library has a type that is not supported\n", 102);
   __darwin__exit(134);
@@ -938,7 +957,7 @@ void __ftl_native_term(void) {
 void __ftl_host_init(char* tcb, int argc, char** argv) {
   __ftl_argc = argc, __ftl_argv = argv;
   if (__builtin_ftl_native()
-      && __darwin_pthread_key_create(&__ftl_native_key, __ftl_native_info[4] ? (void*)__darwin_dlsym(__darwin_dlopen("/usr/lib/libSystem.B.dylib", 1), "free") : (void*)__ftl_native_info[7]))
+      && __darwin_pthread_key_create(&__ftl_native_key, __ftl_native_info[4] ? (void*)__darwin_dlsym(__darwin_dlopen("/usr/lib/libSystem.B.dylib", 1), "os_unfair_lock_lock") : (void*)__ftl_native_info[7]))
     __darwin__exit(134);
   if (__builtin_ftl_threads_used()) {
     if (__darwin_pthread_key_create(&__ftl_tls_key, 0) || __darwin_pthread_setspecific(__ftl_tls_key, tcb)) __darwin__exit(134);

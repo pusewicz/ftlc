@@ -73,6 +73,12 @@ struct NativeArgs {
 
 }
 
+static bool holds_vector(const Type* t) {
+    if (t->kind == TypeKind::Array) return holds_vector(t->base);
+    if (!t->is_struct() || !t->sd) return false;
+    return t->sd->gnu_vector || std::ranges::any_of(t->sd->fields, [](const Field& f) { return holds_vector(f.ty); });
+}
+
 static NativeShape native_shape(const Type* t) {
     if (t->kind == TypeKind::Ref && t->copy_in) t = t->base;
     NativeShape s{.size = t->size, .align = max(t->align, 1u)};
@@ -80,7 +86,8 @@ static NativeShape native_shape(const Type* t) {
     if (t->is_float() && t->is_scalar())
         return s.kind = NativeShape::Float, s.elem = s.size, s.count = 1, s;
     if (t->kind == TypeKind::Ref || (t->is_scalar() && t->size <= 8)) return s.kind = NativeShape::Int, s;
-    if (!t->is_struct() || !t->sd || !trivially_copyable(const_cast<Type*>(t))) return s.kind = NativeShape::Unsupported, s;
+    if (!t->is_struct() || !t->sd || !trivially_copyable(const_cast<Type*>(t)) || holds_vector(t))
+        return s.kind = NativeShape::Unsupported, s;
     if (t->size == 1 && t->sd->fields.empty()) return s;
     Vec<u32> at;
     if (float_leaves(t, 0, s.elem, at) && !at.empty())
@@ -267,16 +274,18 @@ Var* Parser::native_var(Func* f) {
 }
 
 void Parser::export_native_functions() {
-    if (!native_output()) return;
     for (const char* name : {"__ftl_native_term", "__ftl_native_exit"})
         if (Func* f = runtime_func(name)) use(f), prog_.roots.push_back(f);
+    if (!native_output()) return;
     for (usize i = 0; i < prog_.funcs.size(); ++i) {
         Func* f = prog_.funcs[i];
-        if (!f->body || f->runtime || f->cls || f->dispatcher || f->implicit || (f->attrs & FnAttr::Internal)) continue;
+        if (!f->body || f->runtime || f->cls || f->dispatcher || f->implicit || f == prog_.main || (f->attrs & FnAttr::Internal)) continue;
         auto named = prog_.host_names.find(f);
         u32 name = named != prog_.host_names.end() && named->second[2] ? named->second[2] - 1 : f->name;
         if (name == f->name && cxx() && !f->extern_c && f->c_linkage != 1) continue;
         if (named != prog_.host_names.end()) named->second[2] = 0;
+        if (StringView shown = interner().name(name); name == f->name && cxx())
+            if (usize at = shown.rfind("::"); at != StringView::npos) name = interner().intern(shown.substr(at + 2));
         prog_.native_exports.push_back({name, u32((func_id(f, visible_func_type(f)) - native_func_base) >> 3)});
     }
 }

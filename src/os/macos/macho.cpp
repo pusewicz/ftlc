@@ -338,7 +338,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             if (g.tls) pointer(glob_addr[i] + r.offset + 64 + tls_init, v);
         }
         if (g.name == "__ftl_native_info" && g.size == 56) {
-            const Function* term = dylib ? find_function(m, "__ftl_native_term") : nullptr;
+            const Function* term = find_function(m, "__ftl_native_term");
             for (u64 k : {40, 48}) data.set(glob_addr[i] + k, 0);
             if (term) pointer(glob_addr[i] + 40, text_addr + u64(term->text_pos)), pointer(glob_addr[i] + 48, image_base);
             pointer(glob_addr[i], thunks), pointer(glob_addr[i] + 8, con.addr);
@@ -540,6 +540,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         bind += '\x90';
     }
     bind += '\0';
+    for (String* s : {&rebase, &bind, &exports}) s->append((8 - s->size() % 8) % 8, '\0');
     u32 rebase_off = blob(rebase), bind_off = blob(bind), exports_off = exports.empty() ? 0 : blob(exports),
         sym_off = blob(symbols), str_off = blob(strings);
     file.append((16 - file.size() % 16) % 16, '\0');
@@ -595,7 +596,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     id[6] = u8((id[6] & 0x0F) | 0x40),
     id[8] = u8((id[8] & 0x3F) | 0x80);
     file.replace(uuid, 16, reinterpret_cast<const char*>(id.data()), 16);
-    hash_page(0);
+    hash_page(uuid / sign_page);
+    if ((uuid + 15) / sign_page != uuid / sign_page) hash_page((uuid + 15) / sign_page);
     String sign = signature(file, ident, con.addr - image_base, hashes);
     sign.resize(sign_size, '\0');
     write_output_file(path, {file, sign}, true);

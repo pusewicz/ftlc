@@ -2616,9 +2616,10 @@ void Executable::begin(IR::Module& m) {
         for (u32 k = 0; k < 2; ++k) a.ins(ldstp(false, false, 3, k ? 21 : 19, k ? 22 : 20, SP, -16));
         a.ins(ldstp(false, false, 3, FP, LR, SP, -16));
         a.ins(mov_sp(FP, SP));
-        if (Function* term = find_function(m, "__ftl_native_term")) term->native_entry = true;
     }
     if constexpr (target_os_macos) {
+        if (native_linking())
+            if (Function* term = find_function(m, "__ftl_native_term")) term->native_entry = true;
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, 19 + k, k));
     } else {
         mov_addr(a, s_->entry.data, T0, s_->tcb, false, false);

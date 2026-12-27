@@ -233,6 +233,7 @@ struct StructDef {
     bool std_vector = false;
     bool std_string = false;
     bool vec_members = false;
+    bool gnu_vector = false;
     bool dtor_observable = false;
     bool dtor_hidden = false;
     bool dtor_checked = false;

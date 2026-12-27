@@ -118,6 +118,7 @@ int (*__ftl_fflush_hook)(void);
 void (*__ftl_statics_hook)(void);
 #if defined(__APPLE__)
 void __ftl_native_exit(int code);
+extern int __ftl_native_ending;
 #endif
 long* __ftl_static_seq_p;
 void __ftl_statics_register(long* seq, void (*fn)(void)) {
@@ -173,6 +174,9 @@ void __ftl_prof_write(const char* desc, long d, unsigned long* total, long n, co
     __builtin_syscall(__FTL_NR_unlinkat, -100, tmp, 0);
 }
 void __ftl_exit(int code) {
+#if defined(__APPLE__)
+  if (__builtin_ftl_native() && !__ftl_native_ending) __ftl_native_exit(code);
+#endif
   if (__ftl_statics_hook) {
     __ftl_statics_hook();
     __ftl_statics_hook = 0;

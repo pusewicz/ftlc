@@ -310,10 +310,15 @@ static bool dylib_word(Options& o, StringView flag, const String& value) {
     bool current = flag == "-current_version";
     if (!current && flag != "-compatibility_version") return false;
     u32 part[3] = {}, n = 0;
-    for (char c : value)
-        if (c == '.') ++n;
-        else if (c < '0' || c > '9' || n > 2) option_error("'%s': '%s' is not a version", String(flag).c_str(), value.c_str());
-        else part[n] = part[n] * 10 + u32(c - '0');
+    bool bad = value.empty() || value.back() == '.', digit = false;
+    for (char c : value) {
+        if (c == '.') bad |= !digit || ++n > 2;
+        else bad |= c < '0' || c > '9';
+        if (bad) break;
+        digit = c != '.';
+        if (digit) bad = (part[n] = part[n] * 10 + u32(c - '0')) > (n ? 255u : 65535u);
+    }
+    if (bad) option_error("'%s': '%s' is not a version", String(flag).c_str(), value.c_str());
     (current ? o.dylib_name.current_version : o.dylib_name.compatibility_version) = part[0] << 16 | part[1] << 8 | part[2];
     return true;
 }
@@ -1189,7 +1194,8 @@ Options parse_args(int argc, char** argv) {
             if (StringView p = StringView(a).substr(a.starts_with("-fno-") ? 5 : 2);
                 p == "pic" || p == "PIC" || p == "pie" || p == "PIE") {
                 o.pic = a[2] == 'n' ? 0 : p[1] == 'I' ? 2 : 1, o.pie = p[2] == 'e' || p[2] == 'E' ? o.pic : 0;
-                if (o.pic) note_no_effect(a + " has no effect: FTLC's executables load at a fixed address");
+                if (o.pic && !(o.pie == 0 && std::any_of(argv + 1, argv + argc, [](StringView w) { return w == "-shared" || w == "-dynamiclib"; })))
+                    note_no_effect(a + " has no effect: FTLC's executables load at a fixed address");
             }
             if (a == "-fopenmp-simd" || a == "-fno-openmp-simd") continue;
             if (a == "-fopenmp" || a == "-fopenacc" || a.starts_with("-fopenmp-"))
@@ -3283,7 +3289,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         u64 content = Ftl::fnv_seed;
         for (usize i = user_start; i < lx.tokens.size(); ++i) {
             const Token& t = lx.tokens[i];
-            content = (content ^ u64(t.kind)) * 0x100000001B3;
+            content = (content ^ (u64(t.kind) << 8 | t.suffix)) * 0x100000001B3;
             if (t.kind == Tok::Ident) content = Ftl::fnv1a(interner().name(t.sym), content);
             else if (t.kind == Tok::StrLit) content = Ftl::fnv1a(lx.strings[t.str], content);
             else if (t.kind == Tok::IntLit || t.kind == Tok::FloatLit || t.kind == Tok::CharLit)

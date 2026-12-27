@@ -830,6 +830,7 @@ u32 Parser::seq_at(usize pos) const {
         if (u32 label = asm_label(sym, loc)) {
             lx_.asm_labels.erase(u64{sym} << 32 | loc.line);
             declare(sym, kind, p, value, loc);
+            if (target_os_macos && interner().name(label).starts_with("section$")) static_cast<Var*>(p)->name = label;
             if (!lookup_in(0, label, false)) {
                 u32 ns = exchange(cur_ns_, 0);
                 declare(label, kind, p, value, loc);
